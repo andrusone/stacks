@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The secrets check (HL-NFR-02, ST268). Run in a git repo: the current one, or the folder given. Fails, naming
-# the file, when (1) a tracked file is named .env or *.env (.env.example is allowed); (2) a setup.sh writes an
+# the file, when (1) a tracked file is named .env or *.env (.env.example and the contract path stacks/*/example.env are allowed); (2) a setup.sh writes an
 # env file without mode 600 on it, grep for: install -m 600 ... "$VAR", or chmod 600 then mv to it within two
 # lines, or umask 077 (the sourced siblings in the same folder count as the same script); (3) a tracked file
 # has a TOKEN, PASSWORD, SECRET or TOPIC assignment whose value is not empty, a $variable, or a placeholder.
@@ -14,6 +14,8 @@ fail() {
 
 # (1) tracked env files
 while IFS= read -r f; do
+	# the monitor's contract file (MON-FR-01, the installer reads it): tracked by name; rules (2) and (3) still apply
+	case "$f" in stacks/*/example.env) continue ;; esac
 	case "${f##*/}" in .env | *.env) fail "$f: a tracked env file; keep it out of git (only .env.example is tracked)" ;; esac
 done < <(git ls-files)
 
