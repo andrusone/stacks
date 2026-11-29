@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# MON-FR-03 (ST314): writes gatus.service and enables it. Usage: 20-unit plan|apply
+# The unit folder is /etc/systemd/system unless STK_UNIT_DIR says otherwise (the test uses a temp folder).
+# A unit that differs from the expected text is rewritten and counted. The first start is a later story.
+set -euo pipefail
+
+case "${1:-}" in
+  plan | apply) mode="$1" ;;
+  *) echo "error: 20-unit takes plan or apply" >&2; exit 1 ;;
+esac
+
+unit_dir="${STK_UNIT_DIR:-/etc/systemd/system}"
+unit="gatus.service"
+path="$unit_dir/$unit"
+
+expected() {
+  cat <<'UNIT'
+[Unit]
+Description=Gatus status page (monitor stack)
+
+[Service]
+User=monitor
+Environment=GATUS_CONFIG_PATH=/svr/monitor/config
+ExecStart=/opt/monitor/current/gatus
+Restart=on-failure
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+}
+
+# Writes into a folder the user can write to directly, otherwise through sudo.
+put() {
+  if [ -w "$unit_dir" ]; then
+    tee "$path" >/dev/null
+  else
+    sudo tee "$path" >/dev/null
+  fi
+}
+run() {
+  if [ -w "$unit_dir" ]; then "$@"; else sudo "$@"; fi
+}
+enabled() { command -v systemctl >/dev/null 2>&1 && systemctl is-enabled --quiet "$unit" 2>/dev/null; }
+
+n=0
+if [ ! -f "$path" ] || ! expected | cmp -s - "$path"; then
+  if [ "$mode" = plan ]; then
+    echo "would: write unit $path"
+  else
+    expected | put
+    run systemctl daemon-reload
+    echo "done: write unit $path"
+  fi
+  n=$((n + 1))
+fi
+if ! enabled; then
+  if [ "$mode" = plan ]; then
+    echo "would: enable $unit"
+  else
+    run systemctl enable "$unit" >/dev/null
+    echo "done: enable $unit"
+  fi
+  n=$((n + 1))
+fi
+echo "changes: $n"
