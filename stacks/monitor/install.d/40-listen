@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# MON-FR-05 (ST317): starts gatus.service and opens TCP 8080 to the LAN, then asks /health once.
+# Usage: 40-listen plan|apply. Prints one line per change and ends "changes: n". Plan asks nothing
+# of curl. Root commands go through MON_SUDO (default sudo, empty means none). ufw is not enabled.
+set -euo pipefail
+
+case "${1:-}" in
+  plan | apply) mode="$1" ;;
+  *) echo "error: 40-listen takes plan or apply" >&2; exit 1 ;;
+esac
+
+SUDO="${MON_SUDO-sudo}"
+root_run() { ${SUDO:+"$SUDO"} "$@"; }
+unit="gatus.service"
+port=8080
+lan="10.10.0.0/16"
+
+# The rule is in place when ufw lists 8080/tcp ALLOW from the LAN range.
+rule_ok() {
+  root_run ufw status | awk -v p="$port/tcp" -v l="$lan" '$1 == p && $2 == "ALLOW" && $3 == l { found = 1 } END { exit !found }'
+}
+
+n=0
+if ! systemctl is-active --quiet "$unit"; then
+  if [ "$mode" = plan ]; then
+    echo "would: start $unit"
+  else
+    root_run systemctl start "$unit"
+    echo "done: start $unit"
+  fi
+  n=$((n + 1))
+fi
+if ! rule_ok; then
+  if [ "$mode" = plan ]; then
+    echo "would: allow $port/tcp from $lan"
+  else
+    root_run ufw allow from "$lan" to any port "$port" proto tcp > /dev/null
+    echo "done: allow $port/tcp from $lan"
+  fi
+  n=$((n + 1))
+fi
+if [ "$mode" = apply ]; then
+  reply="$(curl -fsS "http://127.0.0.1:$port/health" || true)"
+  if ! printf '%s\n' "$reply" | grep -Eqw UP; then
+    echo "error: gatus /health on port $port did not answer UP; see journalctl -u gatus" >&2
+    exit 1
+  fi
+fi
+echo "changes: $n"
