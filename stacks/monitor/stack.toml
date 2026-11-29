@@ -1,0 +1,8 @@
+name = "monitor"
+meaning = "Gatus status page on its own VM, from stacks/monitor"
+version = "0.1.0"
+user = "monitor"
+units = ["gatus.service"]
+ports = [8080]
+nas_paths = []
+env = []
