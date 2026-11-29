@@ -13,6 +13,9 @@ mkdir -p "$MON_ROOT/v5.38.0" && printf '#!/bin/sh\n' > "$MON_ROOT/v5.38.0/gatus"
 # The unit step writes into a temp folder and its systemctl is a stub that succeeds, so no test writes under /etc or enables a real unit.
 export STK_UNIT_DIR="$T/units" PATH="$T/bin:$PATH"
 mkdir -p "$STK_UNIT_DIR" "$T/bin" && printf '#!/bin/sh\nexit 0\n' > "$T/bin/systemctl" && chmod +x "$T/bin/systemctl"
+# The listen step sees gatus active, its LAN rule in ufw and a /health that says UP, so apply has nothing to change and calls no real ufw or curl.
+# shellcheck disable=SC2016 # the stub scripts read $1 at run time
+printf '%s\n' '#!/bin/sh' 'case "$1" in status) echo "8080/tcp ALLOW 10.10.0.0/16";; esac' > "$T/bin/ufw" && printf '%s\n' '#!/bin/sh' 'echo UP' > "$T/bin/curl" && chmod +x "$T/bin/ufw" "$T/bin/curl"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 has() { grep -Fxq -- "$2" "$1" || fail "$1 lacks line: $2"; }
@@ -47,7 +50,7 @@ if bash "$M/install" > /dev/null 2>&1; then fail "install accepted no argument";
 # (4) install over a copy: steps run in name order with the argument, lines print, changes sum, a failing step stops it.
 C="$T/copy"
 cp -r "$M" "$C"
-rm "$C/install.d/10-gatus" "$C/install.d/20-unit" "$C/install.d/30-config" # the copy runs only the test's own steps
+rm "$C/install.d/10-gatus" "$C/install.d/20-unit" "$C/install.d/30-config" "$C/install.d/40-listen" # the copy runs only the test's own steps
 # shellcheck disable=SC2016 # the step scripts print $1 literally
 printf '%s\n' '#!/usr/bin/env bash' 'echo "b: $1"' 'echo "changes: 2"' > "$C/install.d/20-b"
 # shellcheck disable=SC2016
