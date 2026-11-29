@@ -10,6 +10,9 @@ trap 'rm -rf "$T"' EXIT
 # The install steps write only under a temp root: a built Gatus is faked there, so apply has nothing to change and never touches /opt, /etc or /svr.
 export MON_ROOT="$T/opt" MON_SUDO=""
 mkdir -p "$MON_ROOT/v5.38.0" && printf '#!/bin/sh\n' > "$MON_ROOT/v5.38.0/gatus" && chmod +x "$MON_ROOT/v5.38.0/gatus" && ln -s "$MON_ROOT/v5.38.0" "$MON_ROOT/current"
+# The unit step writes into a temp folder and its systemctl is a stub that succeeds, so no test writes under /etc or enables a real unit.
+export STK_UNIT_DIR="$T/units" PATH="$T/bin:$PATH"
+mkdir -p "$STK_UNIT_DIR" "$T/bin" && printf '#!/bin/sh\nexit 0\n' > "$T/bin/systemctl" && chmod +x "$T/bin/systemctl"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 has() { grep -Fxq -- "$2" "$1" || fail "$1 lacks line: $2"; }
@@ -32,6 +35,8 @@ grep -Eq '^version = ".+"' "$M/stack.toml" || fail "stack.toml lacks a version"
 grep -Eq '^  monitor  .+' "$T/help" || fail "--help does not list monitor"
 
 # (3) install: plan and apply with no steps change nothing and end changes: 0; anything else exits 1.
+# The first apply writes the unit into the temp folder, so the plan and the next apply find nothing to change.
+bash "$M/install" apply > /dev/null
 [ "$(bash "$M/install" plan | tail -n 1)" = "changes: 0" ] || fail "install plan did not end changes: 0"
 [ "$(bash "$M/install" apply | tail -n 1)" = "changes: 0" ] || fail "install apply did not end changes: 0"
 if bash "$M/install" bogus > /dev/null 2>&1; then fail "install accepted a bogus argument"; fi
@@ -40,6 +45,7 @@ if bash "$M/install" > /dev/null 2>&1; then fail "install accepted no argument";
 # (4) install over a copy: steps run in name order with the argument, lines print, changes sum, a failing step stops it.
 C="$T/copy"
 cp -r "$M" "$C"
+rm "$C/install.d/10-gatus" "$C/install.d/20-unit" # the copy runs only the test's own steps
 # shellcheck disable=SC2016 # the step scripts print $1 literally
 printf '%s\n' '#!/usr/bin/env bash' 'echo "b: $1"' 'echo "changes: 2"' > "$C/install.d/20-b"
 # shellcheck disable=SC2016
