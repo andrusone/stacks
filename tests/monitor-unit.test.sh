@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# MON-FR-03 (ST314): the monitor's install step 20-unit writes gatus.service in a temp unit folder with systemctl stubbed.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+ROOT="$(cd "$HERE/.." && pwd -P)"
+STEP="$ROOT/stacks/monitor/install.d/20-unit"
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+# The expected unit, written out here independently of the step.
+cat > "$T/expected.unit" <<'UNIT'
+[Unit]
+Description=Gatus status page (monitor stack)
+
+[Service]
+User=monitor
+Environment=GATUS_CONFIG_PATH=/svr/monitor/config
+ExecStart=/opt/monitor/current/gatus
+Restart=on-failure
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+# A systemctl stub: records each call; is-enabled is true once enable has run.
+mkdir -p "$T/bin" "$T/units"
+cat > "$T/bin/systemctl" <<STUB
+#!/usr/bin/env bash
+echo "\$*" >> "$T/calls"
+case "\$1" in
+  is-enabled) [ -f "$T/enabled" ] ;;
+  enable) touch "$T/enabled" ;;
+  daemon-reload) ;;
+  *) echo "stub: unexpected systemctl \$*" >&2; exit 1 ;;
+esac
+STUB
+chmod +x "$T/bin/systemctl"
+export PATH="$T/bin:$PATH"
+export STK_UNIT_DIR="$T/units"
+U="$T/units/gatus.service"
+
+step() { bash "$STEP" "$@"; }
+
+# (1) The step is small, shellcheck-clean and rejects a bad argument.
+[ "$(wc -l < "$STEP")" -le 120 ] || fail "20-unit is over 120 lines"
+shellcheck "$STEP" || fail "shellcheck on 20-unit"
+if step bogus > /dev/null 2>&1; then fail "accepted a bogus argument"; fi
+if step > /dev/null 2>&1; then fail "accepted no argument"; fi
+
+# (2) Plan on an empty folder counts the unit and the enable; apply does both.
+[ "$(step plan | tail -n 1)" = "changes: 2" ] || fail "plan on empty folder did not count 2"
+[ ! -e "$U" ] || fail "plan wrote the unit"
+[ "$(step apply | tail -n 1)" = "changes: 2" ] || fail "apply on empty folder did not count 2"
+cmp -s "$T/expected.unit" "$U" || fail "written unit differs from the expected text"
+grep -Fxq 'daemon-reload' "$T/calls" || fail "daemon-reload was not run"
+grep -Fxq 'enable gatus.service' "$T/calls" || fail "enable was not run"
+! grep -Eq '(^| )(start|restart)( |$)' "$T/calls" || fail "step started the service"
+
+# (3) A rerun and the plan after it end changes: 0.
+[ "$(step apply | tail -n 1)" = "changes: 0" ] || fail "rerun apply did not end changes: 0"
+[ "$(step plan | tail -n 1)" = "changes: 0" ] || fail "plan after rerun did not end changes: 0"
+
+# (4) A unit that differs is rewritten and counted.
+echo "Environment=GATUS_CONFIG_PATH=/tmp/other" > "$U"
+[ "$(step plan | tail -n 1)" = "changes: 1" ] || fail "plan of a changed unit did not count 1"
+[ "$(step apply | tail -n 1)" = "changes: 1" ] || fail "apply of a changed unit did not count 1"
+cmp -s "$T/expected.unit" "$U" || fail "changed unit was not rewritten to the expected text"
+[ "$(step plan | tail -n 1)" = "changes: 0" ] || fail "plan after the rewrite did not end changes: 0"
+
+# (5) systemd-analyze verify, when it exists. Only lines about gatus count (the host's other units print their own
+# warnings). The one allowed complaint is the missing binary: it is installed by a later story.
+if command -v systemd-analyze >/dev/null 2>&1; then
+  verify_out="$(systemd-analyze verify "$U" 2>&1 || true)"
+  own="$(printf '%s\n' "$verify_out" | grep 'gatus' || true)"
+  if printf '%s\n' "$own" | grep -v 'Command /opt/monitor/current/gatus is not executable' | grep -q .; then
+    printf '%s\n' "$verify_out" >&2
+    fail "systemd-analyze verify reports a problem with gatus.service other than the missing binary"
+  fi
+fi
+
+echo "ok: monitor-unit.test"
