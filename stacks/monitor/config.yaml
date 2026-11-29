@@ -1,0 +1,156 @@
+# Owner's Gatus configuration, version 2 (2026-11-29). Replaces the first sample.
+# Gatus keys an endpoint as group + name, so every endpoint name must be unique within its group
+# (PRO001 H1: the first sample panicked on "Ping" in two suites of one group). Keep names device-specific.
+# Gatus needs a separate `storage:` file beside this one to keep history across restarts (PRO001 H6).
+suites:
+  - name: mpno01 - ER8411 gateway
+    group: Physical appliances
+    interval: 1m
+    endpoints:
+      - {name: Gateway reachability, url: 'icmp://10.10.8.1', conditions: &up ['[CONNECTED] == true']}
+      - {name: Gateway management page, url: 'http://10.10.8.1:80/', always-run: true, client: &direct {ignore-redirect: true}, conditions: &web ['[STATUS] >= 200', '[STATUS] < 400']}
+      - {name: Gateway DNS listener, url: 'tcp://10.10.8.1:53', always-run: true, conditions: *up}
+      - {name: Gateway secure management listener, url: 'tcp://10.10.8.1:443', always-run: true, conditions: *up}
+
+  - name: mpno02 - Omada switch
+    group: Physical appliances
+    interval: 1m
+    endpoints:
+      - {name: Switch reachability, url: 'icmp://10.10.8.2', conditions: *up}
+      - {name: Switch management page, url: 'http://10.10.8.2:80/', always-run: true, client: *direct, conditions: *web}
+      - {name: Switch secure management listener, url: 'tcp://10.10.8.2:443', always-run: true, conditions: *up}
+
+  - name: mpno03 - OC200 controller
+    group: Physical appliances
+    interval: 1m
+    endpoints:
+      - {name: Controller reachability, url: 'icmp://10.10.8.3', conditions: *up}
+      - {name: Controller management page, url: 'http://10.10.8.3:80/', always-run: true, client: *direct, conditions: *web}
+      - {name: Controller secure management listener, url: 'tcp://10.10.8.3:443', always-run: true, conditions: *up}
+      - {name: Omada application web listener, url: 'tcp://10.10.8.3:8043', always-run: true, conditions: *up}
+      - {name: Omada application web response, url: 'http://10.10.8.3:8088/', always-run: true, client: *direct, conditions: *web}
+      - {name: Guest portal listener, url: 'tcp://10.10.8.3:8843', always-run: true, conditions: *up}
+      - {name: Legacy device management, url: 'tcp://10.10.8.3:29811', always-run: true, conditions: *up}
+      - {name: Legacy device adoption, url: 'tcp://10.10.8.3:29812', always-run: true, conditions: *up}
+      - {name: Legacy firmware upgrade, url: 'tcp://10.10.8.3:29813', always-run: true, conditions: *up}
+      - {name: Device management channel, url: 'tcp://10.10.8.3:29814', always-run: true, conditions: *up}
+      - {name: Device data transfer, url: 'tcp://10.10.8.3:29815', always-run: true, conditions: *up}
+      - {name: Device remote terminal, url: 'tcp://10.10.8.3:29816', always-run: true, conditions: *up}
+      - {name: Device monitoring channel, url: 'tcp://10.10.8.3:29817', always-run: true, conditions: *up}
+
+  - name: mpno04 - EAP660 HD
+    group: Physical appliances
+    interval: 1m
+    endpoints:
+      - {name: AP management reachability, url: 'icmp://10.10.8.4', conditions: *up}
+
+  - name: mpsx01 - TrueNAS
+    group: Physical appliances
+    interval: 1m
+    endpoints:
+      - {name: NAS reachability, url: 'icmp://10.10.8.20', conditions: *up}
+      - {name: TrueNAS management page, url: 'http://10.10.8.20:80/', always-run: true, client: *direct, conditions: *web}
+      - {name: TrueNAS secure management listener, url: 'tcp://10.10.8.20:443', always-run: true, conditions: *up}
+      - {name: TrueNAS administration shell, url: 'tcp://10.10.8.20:22', always-run: true, conditions: *up}
+      - {name: Samba file shares, url: 'tcp://10.10.20.20:445', always-run: true, conditions: *up}
+      - {name: VM storage iSCSI target, url: 'tcp://10.10.70.20:3260', always-run: true, conditions: *up}
+
+  - name: mpcx01 - Proxmox
+    group: Physical appliances
+    interval: 1m
+    endpoints:
+      - {name: Hypervisor reachability, url: 'icmp://10.10.8.21', conditions: *up}
+      - {name: Proxmox management API listener, url: 'tcp://10.10.8.21:8006', always-run: true, conditions: *up}
+      - {name: Proxmox administration shell, url: 'tcp://10.10.8.21:22', always-run: true, conditions: *up}
+      - {name: Proxmox SPICE console proxy, url: 'tcp://10.10.8.21:3128', always-run: true, conditions: *up}
+
+  - name: Gatus
+    group: Applications
+    interval: 1m
+    endpoints:
+      - name: Gatus health response
+        url: http://10.10.20.29:8080/health
+        conditions: ['[STATUS] == 200', '[BODY] == UP']
+
+  - name: vpnx01 - DNS and time
+    group: Core services
+    interval: 1m
+    endpoints:
+      - {name: ns1 Unbound TCP fallback, url: 'tcp://10.10.20.21:53', conditions: *up}
+      - name: ns1 Unbound public lookup
+        url: '10.10.20.21'
+        always-run: true
+        dns: {query-name: example.com, query-type: A}
+        conditions: ['[DNS_RCODE] == NOERROR', '[BODY] == pat(*.*.*.*)']
+      - name: ns1 internal zone answer
+        url: '10.10.20.21'
+        always-run: true
+        dns: {query-name: mpno01.core.andrusonline.com, query-type: A}
+        conditions: ['[DNS_RCODE] == NOERROR', '[BODY] == 10.10.8.1']
+
+  - name: vpnx02 - DNS and time
+    group: Core services
+    interval: 1m
+    endpoints:
+      - {name: ns2 Unbound TCP fallback, url: 'tcp://10.10.20.24:53', conditions: *up}
+      - name: ns2 Unbound public lookup
+        url: '10.10.20.24'
+        always-run: true
+        dns: {query-name: example.com, query-type: A}
+        conditions: ['[DNS_RCODE] == NOERROR', '[BODY] == pat(*.*.*.*)']
+      - name: ns2 internal zone answer
+        url: '10.10.20.24'
+        always-run: true
+        dns: {query-name: mpno01.core.andrusonline.com, query-type: A}
+        conditions: ['[DNS_RCODE] == NOERROR', '[BODY] == 10.10.8.1']
+
+  - name: Plex and media storage
+    group: Applications
+    interval: 1m
+    endpoints:
+      - name: Plex server identity
+        url: http://10.10.20.22:32400/identity
+        conditions: ['[STATUS] == 200', '[BODY] == pat(*machineIdentifier*)']
+      - name: Plex video storage - TrueNAS SMB listener
+        url: tcp://10.10.20.20:445
+        always-run: true
+        conditions: *up
+      # From Plex: check the mounted share and Kometa's last successful run.
+
+  - name: Downloads and automation
+    group: Applications
+    interval: 1m
+    endpoints:
+      - name: qBittorrent Web UI
+        url: http://10.10.20.23:8080/
+        conditions: ['[STATUS] == 200', '[BODY] == pat(*qBittorrent*)']
+      - name: Prowlarr indexer manager
+        url: http://10.10.20.23:9696/ping
+        always-run: true
+        conditions: &arr ['[STATUS] == 200', '[BODY].status == OK']
+      - name: Sonarr series manager
+        url: http://10.10.20.23:8989/ping
+        always-run: true
+        conditions: *arr
+      - name: Radarr movie manager
+        url: http://10.10.20.23:7878/ping
+        always-run: true
+        conditions: *arr
+      # Check Mullvad egress from qBittorrent's network context.
+
+  - name: Forgejo
+    group: Production applications
+    interval: 1m
+    endpoints:
+      - name: Forgejo application health
+        url: http://10.10.20.27:3000/api/healthz
+        conditions: ['[STATUS] == 200', '[BODY].status == pass']
+
+  - name: Forgejo Actions runner
+    group: Production applications
+    interval: 1m
+    endpoints:
+      - name: Runner host reachability
+        url: icmp://10.10.20.28
+        conditions: *up
+      # Add a scheduled job targeted to this runner to verify execution.

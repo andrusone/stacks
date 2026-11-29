@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# MON-FR-04 (ST315): the monitor's config folder: config.yaml (the stack's copy of the owner's file)
+# and storage.yaml (sqlite history). Usage: 30-config plan|apply. Prints one line per file that
+# differs and ends "changes: n". MON_CONFIG_DIR overrides the folder (the test uses a temp one).
+set -euo pipefail
+
+case "${1:-}" in
+  plan | apply) MODE="$1" ;;
+  *) echo "error: 30-config takes plan or apply" >&2; exit 1 ;;
+esac
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+SRC="$HERE/../config.yaml"
+DIR="${MON_CONFIG_DIR:-/svr/monitor/config}"
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+
+printf '%s\n' 'storage: {type: sqlite, path: /svr/monitor/data/data.db}' > "$T/storage.yaml"
+
+changes=0
+# want SOURCE NAME: make DIR/NAME equal SOURCE, owned by monitor, mode 640.
+want() {
+  local dst="$DIR/$2"
+  if [ -f "$dst" ] && cmp -s "$1" "$dst"; then return 0; fi
+  changes=$((changes + 1))
+  if [ "$MODE" = plan ]; then
+    echo "would: $2"
+    return 0
+  fi
+  mkdir -p "$DIR"
+  install -m 640 "$1" "$dst"
+  # chown needs root; a non-root run (the test) keeps its own owner.
+  if [ "$(id -u)" -eq 0 ]; then chown monitor:monitor "$dst"; fi
+  echo "wrote: $2"
+}
+
+want "$SRC" config.yaml
+want "$T/storage.yaml" storage.yaml
+echo "changes: $changes"
