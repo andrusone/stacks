@@ -1,0 +1,3 @@
+[tools]
+# The Go toolchain that builds Gatus v5.38.0 (its go.mod says go 1.26.3). 10-gatus runs it through mise.
+go = "1.26.3"

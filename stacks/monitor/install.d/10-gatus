@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# MON-FR-02 (ST313): Gatus v5.38.0 built from its checked source tarball. Usage: 10-gatus plan|apply
+# Overrides for tests: MON_ROOT (default /opt/monitor), MON_GATUS_URL, MON_GATUS_SHA256, MON_SUDO (empty = no sudo).
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+ROOT="${MON_ROOT:-/opt/monitor}"
+URL="${MON_GATUS_URL:-https://github.com/TwiN/gatus/archive/refs/tags/v5.38.0.tar.gz}"
+SHA="${MON_GATUS_SHA256:-31f14f397188e3d1ffcc8917f0d249572ae5fffb99fe7121d122a90adfb65931}"
+SUDO="${MON_SUDO-sudo}"
+root_run() { ${SUDO:+"$SUDO"} "$@"; }
+VER="v5.38.0"
+GOVER="$(sed -n 's/^go = "\(.*\)"$/\1/p' "$HERE/../mise.toml")"
+[ -n "$GOVER" ] || { echo "error: no go version in stacks/monitor/mise.toml" >&2; exit 1; }
+
+case "${1:-}" in
+  plan | apply) mode="$1" ;;
+  *) echo "error: 10-gatus takes plan or apply" >&2; exit 1 ;;
+esac
+
+n=0
+has_bin() { [ -x "$ROOT/$VER/gatus" ]; }
+link_ok() { [ "$(readlink "$ROOT/current" 2>/dev/null || true)" = "$ROOT/$VER" ]; }
+
+if [ "$mode" = plan ]; then
+  if ! has_bin; then echo "would: build gatus $VER into $ROOT/$VER"; n=$((n + 1)); fi
+  if ! link_ok; then echo "would: point $ROOT/current at $ROOT/$VER"; n=$((n + 1)); fi
+  echo "changes: $n"
+  exit 0
+fi
+
+if ! has_bin; then
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+  curl -fsSL -o "$tmp/gatus.tar.gz" "$URL" || { echo "error: download failed: $URL" >&2; exit 1; }
+  got="$(sha256sum "$tmp/gatus.tar.gz" | cut -d' ' -f1)"
+  if [ "$got" != "$SHA" ]; then
+    echo "error: gatus tarball sha256 $got is not the pinned $SHA; nothing built" >&2
+    exit 1
+  fi
+  mkdir "$tmp/src"
+  tar -xzf "$tmp/gatus.tar.gz" -C "$tmp/src" --strip-components=1
+  mise install "go@$GOVER" >&2
+  (cd "$tmp/src" && GOTOOLCHAIN=local mise exec "go@$GOVER" -- go build -trimpath -o "$tmp/gatus" .)
+  root_run mkdir -p "$ROOT/$VER"
+  root_run install -m 0755 "$tmp/gatus" "$ROOT/$VER/gatus"
+  echo "done: build gatus $VER into $ROOT/$VER"
+  n=$((n + 1))
+fi
+if ! link_ok; then
+  root_run ln -sfn "$ROOT/$VER" "$ROOT/current"
+  echo "done: point $ROOT/current at $ROOT/$VER"
+  n=$((n + 1))
+fi
+echo "changes: $n"

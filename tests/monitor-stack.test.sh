@@ -7,6 +7,9 @@ ROOT="$(cd "$HERE/.." && pwd -P)"
 M="$ROOT/stacks/monitor"
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
+# The install steps write only under a temp root: a built Gatus is faked there, so apply has nothing to change and never touches /opt, /etc or /svr.
+export MON_ROOT="$T/opt" MON_SUDO=""
+mkdir -p "$MON_ROOT/v5.38.0" && printf '#!/bin/sh\n' > "$MON_ROOT/v5.38.0/gatus" && chmod +x "$MON_ROOT/v5.38.0/gatus" && ln -s "$MON_ROOT/v5.38.0" "$MON_ROOT/current"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 has() { grep -Fxq -- "$2" "$1" || fail "$1 lacks line: $2"; }
@@ -19,10 +22,8 @@ grep -Eq '^meaning = ".+"' "$M/stack.toml" || fail "stack.toml lacks a meaning"
 grep -Eq '^version = ".+"' "$M/stack.toml" || fail "stack.toml lacks a version"
 ! grep -Eq '^[^#[:space:]]' "$M/example.env" || fail "example.env has a value line"
 [ -x "$M/install" ] && [ -x "$M/check" ] || fail "install or check is not executable"
-for d in install.d check.d; do
-  [ -f "$M/$d/.gitkeep" ] || fail "$d lacks .gitkeep"
-  [ "$(find "$M/$d" -mindepth 1 ! -name .gitkeep | wc -l)" -eq 0 ] || fail "$d holds a step"
-done
+[ -f "$M/install.d/.gitkeep" ] && [ -f "$M/check.d/.gitkeep" ] || fail "install.d or check.d lacks .gitkeep"
+[ "$(find "$M/check.d" -mindepth 1 ! -name .gitkeep | wc -l)" -eq 0 ] || fail "check.d holds a step"
 [ "$(wc -l < "$M/install")" -le 40 ] || fail "install is over 40 lines"
 [ "$(wc -l < "$M/check")" -le 40 ] || fail "check is over 40 lines"
 
