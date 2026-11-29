@@ -17,6 +17,9 @@ expected() {
   cat <<'UNIT'
 [Unit]
 Description=Gatus status page (monitor stack)
+After=network-online.target
+Wants=network-online.target
+RequiresMountsFor=/svr
 
 [Service]
 User=monitor

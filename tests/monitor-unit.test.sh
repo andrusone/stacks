@@ -14,6 +14,9 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 cat > "$T/expected.unit" <<'UNIT'
 [Unit]
 Description=Gatus status page (monitor stack)
+After=network-online.target
+Wants=network-online.target
+RequiresMountsFor=/svr
 
 [Service]
 User=monitor
