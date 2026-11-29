@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# MON-FR-07 (ST319): something must listen on TCP port 8080, as ss -ltn shows it.
+# Prints nothing when right; else one "not ok:" line and exits 1.
+set -euo pipefail
+
+port=8080
+# Column 4 of ss -ltn is the local address, such as 0.0.0.0:8080 or [::]:8080.
+if ! ss -ltn | awk -v p=":$port" 'substr($4, length($4) - length(p) + 1) == p { found = 1 } END { exit !found }'; then
+  echo "not ok: listen: nothing listens on TCP $port"
+  exit 1
+fi

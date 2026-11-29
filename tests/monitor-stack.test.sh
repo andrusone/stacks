@@ -13,6 +13,8 @@ mkdir -p "$MON_ROOT/v5.38.0" && printf '#!/bin/sh\n' > "$MON_ROOT/v5.38.0/gatus"
 # The unit step writes into a temp folder and its systemctl is a stub that succeeds, so no test writes under /etc or enables a real unit.
 export STK_UNIT_DIR="$T/units" PATH="$T/bin:$PATH"
 mkdir -p "$STK_UNIT_DIR" "$T/bin" && printf '#!/bin/sh\nexit 0\n' > "$T/bin/systemctl" && chmod +x "$T/bin/systemctl"
+# The check steps see the same stubs: systemctl above, and an ss that reports 8080 listening.
+printf '%s\n' '#!/bin/sh' 'echo "LISTEN 0 4096 0.0.0.0:8080 0.0.0.0:*"' > "$T/bin/ss" && chmod +x "$T/bin/ss"
 # The listen step sees gatus active, its LAN rule in ufw and a /health that says UP, so apply has nothing to change and calls no real ufw or curl.
 # shellcheck disable=SC2016 # the stub scripts read $1 at run time
 printf '%s\n' '#!/bin/sh' 'case "$1" in status) echo "8080/tcp ALLOW 10.10.0.0/16";; esac' > "$T/bin/ufw" && printf '%s\n' '#!/bin/sh' 'echo UP' > "$T/bin/curl" && chmod +x "$T/bin/ufw" "$T/bin/curl"
@@ -29,7 +31,7 @@ grep -Eq '^version = ".+"' "$M/stack.toml" || fail "stack.toml lacks a version"
 ! grep -Eq '^[^#[:space:]]' "$M/example.env" || fail "example.env has a value line"
 [ -x "$M/install" ] && [ -x "$M/check" ] || fail "install or check is not executable"
 [ -f "$M/install.d/.gitkeep" ] && [ -f "$M/check.d/.gitkeep" ] || fail "install.d or check.d lacks .gitkeep"
-[ "$(find "$M/check.d" -mindepth 1 ! -name .gitkeep | wc -l)" -eq 0 ] || fail "check.d holds a step"
+while IFS= read -r step; do [ -x "$step" ] || fail "check.d step is not executable: $step"; done < <(find "$M/check.d" -mindepth 1 ! -name .gitkeep)
 [ "$(wc -l < "$M/install")" -le 40 ] || fail "install is over 40 lines"
 [ "$(wc -l < "$M/check")" -le 40 ] || fail "check is over 40 lines"
 
@@ -65,8 +67,8 @@ if bash "$C/install" apply > "$T/bad" 2>/dev/null; then fail "install exited 0 w
 grep -Fxq 'broken step' "$T/bad" || fail "install did not print the failing step's line"
 ! grep -Fq 'changes:' "$T/bad" || fail "install printed a total after a failing step"
 
-# (5) check: nothing to check prints ok; a failing step prints its line and exits 1.
-[ "$(bash "$M/check")" = "ok" ] || fail "check with no steps did not print ok"
+# (5) check: the temp root passes the real steps and prints ok; a failing step prints its line and exits 1.
+[ "$(bash "$M/check")" = "ok" ] || fail "check on the temp root did not print ok"
 printf '%s\n' '#!/usr/bin/env bash' 'echo "not ok: gatus unit missing"' 'exit 1' > "$C/check.d/10-unit"
 chmod +x "$C/check.d/10-unit"
 if bash "$C/check" > "$T/check.out"; then fail "check exited 0 with a failing step"; fi

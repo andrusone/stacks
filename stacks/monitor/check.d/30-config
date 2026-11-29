@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# MON-FR-07 (ST319): config.yaml in MON_CONFIG_DIR must equal the stack's copy, and storage.yaml must hold the sqlite line
+# that 30-config writes. Prints nothing when right; else one "not ok:" line and exits 1.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+dir="${MON_CONFIG_DIR:-/svr/monitor/config}"
+if ! cmp -s "$HERE/config.yaml" "$dir/config.yaml" 2> /dev/null; then
+  echo "not ok: config: config.yaml in $dir is not the stack's copy"
+  exit 1
+fi
+if ! grep -Fxq 'storage: {type: sqlite, path: /svr/monitor/data/data.db}' "$dir/storage.yaml" 2> /dev/null; then
+  echo "not ok: config: storage.yaml in $dir lacks the sqlite line"
+  exit 1
+fi

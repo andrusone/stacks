@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# MON-FR-07 (ST319): the unit gatus.service must be enabled and active.
+# Prints nothing when right; else one "not ok:" line and exits 1.
+set -euo pipefail
+
+unit="gatus.service"
+if ! systemctl is-enabled --quiet "$unit" 2> /dev/null; then
+  echo "not ok: unit: $unit is not enabled"
+  exit 1
+fi
+if ! systemctl is-active --quiet "$unit" 2> /dev/null; then
+  echo "not ok: unit: $unit is not active"
+  exit 1
+fi
