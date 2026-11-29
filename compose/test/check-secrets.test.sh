@@ -2,6 +2,7 @@
 # The secrets check's test (ST268, HL-NFR-02). Temp git repos only, no network. Checks: a clean repo passes
 # (an empty .env.example value, a $variable value, a placeholder, a setup.sh that writes its env file with
 # install -m 600 through a sourced sibling); a tracked .env fails and names the file; a tracked *.env fails;
+# a tracked stacks/x/example.env passes, a tracked stacks/x/.env fails;
 # a setup.sh that writes its env file without mode 600 fails and names the grep; a tracked file with a
 # TOKEN value fails and names the file.
 set -euo pipefail
@@ -65,6 +66,19 @@ printf 'KOMETA_VERSION=2.4.8\n' > "$pinsrepo/plex/pins.env"
 commit_all "$pinsrepo"
 if bash "$script" "$pinsrepo" > "$tmp/pins.out" 2>&1; then fail "a tracked *.env should fail"; fi
 grep -q '^FAIL plex/pins.env: a tracked env file' "$tmp/pins.out" || { cat "$tmp/pins.out" >&2; fail "a tracked *.env should be named"; }
+
+# (1) a tracked stacks/x/example.env is the contract path and passes; a tracked stacks/x/.env still fails
+contract="$tmp/contract"
+mkrepo contract
+mkdir -p "$contract/stacks/x"
+printf '# comment only\n' > "$contract/stacks/x/example.env"
+commit_all "$contract"
+bash "$script" "$contract" > "$tmp/contract.out" 2>&1 || { cat "$tmp/contract.out" >&2; fail "a tracked stacks/x/example.env should pass"; }
+grep -qx 'ok check-secrets' "$tmp/contract.out" || fail "a tracked stacks/x/example.env should print the ok line"
+printf 'NTFY_TOPIC=\n' > "$contract/stacks/x/.env"
+commit_all "$contract"
+if bash "$script" "$contract" > "$tmp/contract2.out" 2>&1; then fail "a tracked stacks/x/.env should fail"; fi
+grep -q '^FAIL stacks/x/.env: a tracked env file' "$tmp/contract2.out" || { cat "$tmp/contract2.out" >&2; fail "a tracked stacks/x/.env should be named"; }
 
 # (2) a setup.sh that writes its env file without mode 600
 modrepo="$tmp/mode"
