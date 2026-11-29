@@ -8,7 +8,7 @@ M="$ROOT/stacks/monitor"
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 # The install steps write only under a temp root: a built Gatus is faked there, so apply has nothing to change and never touches /opt, /etc or /svr.
-export MON_ROOT="$T/opt" MON_SUDO=""
+export MON_ROOT="$T/opt" MON_SUDO="" MON_CONFIG_DIR="$T/config"
 mkdir -p "$MON_ROOT/v5.38.0" && printf '#!/bin/sh\n' > "$MON_ROOT/v5.38.0/gatus" && chmod +x "$MON_ROOT/v5.38.0/gatus" && ln -s "$MON_ROOT/v5.38.0" "$MON_ROOT/current"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -31,15 +31,18 @@ grep -Eq '^version = ".+"' "$M/stack.toml" || fail "stack.toml lacks a version"
 (cd "$ROOT" && STACKS_DIR="$ROOT/stacks" ./setup-stacks.sh --help > "$T/help") || fail "--help exited non-zero"
 grep -Eq '^  monitor  .+' "$T/help" || fail "--help does not list monitor"
 
-# (3) install: plan and apply with no steps change nothing and end changes: 0; anything else exits 1.
-[ "$(bash "$M/install" plan | tail -n 1)" = "changes: 0" ] || fail "install plan did not end changes: 0"
-[ "$(bash "$M/install" apply | tail -n 1)" = "changes: 0" ] || fail "install apply did not end changes: 0"
+# (3) install: the first plan and apply write the two config files (changes: 2); a rerun and the plan after it end changes: 0; anything else exits 1.
+[ "$(bash "$M/install" plan | tail -n 1)" = "changes: 2" ] || fail "first install plan did not end changes: 2"
+[ "$(bash "$M/install" apply | tail -n 1)" = "changes: 2" ] || fail "first install apply did not end changes: 2"
+[ "$(bash "$M/install" apply | tail -n 1)" = "changes: 0" ] || fail "install rerun did not end changes: 0"
+[ "$(bash "$M/install" plan | tail -n 1)" = "changes: 0" ] || fail "install plan after rerun did not end changes: 0"
 if bash "$M/install" bogus > /dev/null 2>&1; then fail "install accepted a bogus argument"; fi
 if bash "$M/install" > /dev/null 2>&1; then fail "install accepted no argument"; fi
 
 # (4) install over a copy: steps run in name order with the argument, lines print, changes sum, a failing step stops it.
 C="$T/copy"
 cp -r "$M" "$C"
+rm "$C/install.d/30-config"
 # shellcheck disable=SC2016 # the step scripts print $1 literally
 printf '%s\n' '#!/usr/bin/env bash' 'echo "b: $1"' 'echo "changes: 2"' > "$C/install.d/20-b"
 # shellcheck disable=SC2016
