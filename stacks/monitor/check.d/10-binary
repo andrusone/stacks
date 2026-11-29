@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# MON-FR-07 (ST319): the binary link. $MON_ROOT/current must be a link to a folder holding an executable gatus.
+# Prints nothing when right; else one "not ok:" line and exits 1. MON_ROOT overrides /opt/monitor (the test uses a temp one).
+set -euo pipefail
+
+root="${MON_ROOT:-/opt/monitor}"
+if [ ! -L "$root/current" ] || [ ! -x "$root/current/gatus" ]; then
+  echo "not ok: binary: $root/current is not a link to a folder with an executable gatus"
+  exit 1
+fi
