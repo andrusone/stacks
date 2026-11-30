@@ -43,8 +43,10 @@ case "\$1" in
 esac
 STUB
 chmod +x "$T/bin/systemctl"
+# A sudo stub records any call; MON_SUDO is empty, so the step must make none.
+printf '#!/bin/sh\necho "$*" >> "%s"\nexit 1\n' "$T/sudo-calls" > "$T/bin/sudo" && chmod +x "$T/bin/sudo"
 export PATH="$T/bin:$PATH"
-export STK_UNIT_DIR="$T/units"
+export STK_UNIT_DIR="$T/units" MON_SUDO=
 U="$T/units/gatus.service"
 
 step() { bash "$STEP" "$@"; }
@@ -85,5 +87,8 @@ if command -v systemd-analyze >/dev/null 2>&1; then
     fail "systemd-analyze verify reports a problem with gatus.service other than the missing binary"
   fi
 fi
+
+# (6) With MON_SUDO empty no root command went through sudo.
+[ ! -e "$T/sudo-calls" ] || fail "step called sudo with MON_SUDO empty: $(cat "$T/sudo-calls")"
 
 echo "ok: monitor-unit.test"
