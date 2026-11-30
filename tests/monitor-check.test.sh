@@ -11,10 +11,12 @@ trap 'rm -rf "$T"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # Nothing here may touch the real system: paths point into the temp folder and PATH finds the stubs first.
-export MON_ROOT="$T/opt" MON_CONFIG_DIR="$T/config" STK_UNIT_DIR="$T/units" STUB_DIR="$T" PATH="$T/bin:$PATH"
+export MON_ROOT="$T/opt" MON_CONFIG_DIR="$T/config" STK_UNIT_DIR="$T/units" STUB_DIR="$T" PATH="$T/bin:$PATH" MON_SUDO=
 mkdir -p "$MON_ROOT/v5.38.0" "$T/bin" "$STK_UNIT_DIR"
 printf '#!/bin/sh\n' > "$MON_ROOT/v5.38.0/gatus" && chmod +x "$MON_ROOT/v5.38.0/gatus"
 ln -s "$MON_ROOT/v5.38.0" "$MON_ROOT/current"
+# 30-config's chown to monitor needs root; a stub stands in here, since MON_SUDO is empty.
+printf '#!/bin/sh\nexit 0\n' > "$T/bin/chown" && chmod +x "$T/bin/chown"
 bash "$M/install.d/30-config" apply > /dev/null
 
 # The stubs fail only for the part a case breaks: a marker file in STUB_DIR says what to break.

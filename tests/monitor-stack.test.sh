@@ -13,6 +13,8 @@ mkdir -p "$MON_ROOT/v5.38.0" && printf '#!/bin/sh\n' > "$MON_ROOT/v5.38.0/gatus"
 # The unit step writes into a temp folder and its systemctl is a stub that succeeds, so no test writes under /etc or enables a real unit.
 export STK_UNIT_DIR="$T/units" PATH="$T/bin:$PATH"
 mkdir -p "$STK_UNIT_DIR" "$T/bin" && printf '#!/bin/sh\nexit 0\n' > "$T/bin/systemctl" && chmod +x "$T/bin/systemctl"
+# 30-config runs chown monitor:monitor as root; here MON_SUDO is empty, so a chown stub stands in (this user cannot chown to monitor).
+printf '#!/bin/sh\nexit 0\n' > "$T/bin/chown" && chmod +x "$T/bin/chown"
 # The check steps see the same stubs: systemctl above, and an ss that reports 8080 listening.
 printf '%s\n' '#!/bin/sh' 'echo "LISTEN 0 4096 0.0.0.0:8080 0.0.0.0:*"' > "$T/bin/ss" && chmod +x "$T/bin/ss"
 # The listen step sees gatus active, its LAN rule in ufw and a /health that says UP, so apply has nothing to change and calls no real ufw or curl.
