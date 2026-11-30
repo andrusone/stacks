@@ -70,6 +70,28 @@ func TestBlockersMissingEnvFileNamesKeysAndExample(t *testing.T) {
 	)
 }
 
+// ST348: a stack that declares no env names needs no env file, and none is created.
+func TestBlockersNoDeclaredEnvNeedsNoFile(t *testing.T) {
+	in := cleanInput(t)
+	in.Stack.Env = nil
+	in.EnvFile = filepath.Join(t.TempDir(), "absent.env")
+	wantLines(t, Blockers(in))
+	if _, err := os.Stat(in.EnvFile); !os.IsNotExist(err) {
+		t.Errorf("env file exists or cannot be checked (%v); want it not created", err)
+	}
+}
+
+// ST348: a stack that declares a name still blocks when its file is missing.
+func TestBlockersDeclaredEnvStillNeedsFile(t *testing.T) {
+	in := cleanInput(t)
+	in.Stack.Env = []string{"A"}
+	in.EnvFile = filepath.Join(t.TempDir(), "absent.env")
+	wantLines(t, Blockers(in),
+		"blocked: "+in.EnvFile+" is missing; it must hold: A",
+		"example: A=\nB=",
+	)
+}
+
 func TestBlockersEnvFileMissingOneKey(t *testing.T) {
 	in := cleanInput(t)
 	if err := os.WriteFile(in.EnvFile, []byte("A=1\n"), 0o600); err != nil {

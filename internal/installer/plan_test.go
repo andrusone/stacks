@@ -181,6 +181,24 @@ func TestPlanMissingEnvValueBlocksWithExample(t *testing.T) {
 	}
 }
 
+// ST348: env = [] with no env file on the host prints no blocked: line and does not block the plan.
+func TestPlanNoDeclaredEnvWithNoFileIsNotBlocked(t *testing.T) {
+	f := newPlanFixture(t, okStep)
+	f.settle(t)
+	f.stack.Env = nil
+	if err := os.Remove(filepath.Join(f.envDir, "demo.env")); err != nil {
+		t.Fatal(err)
+	}
+	got := Plan(f.cfg, f.stack, f.installed)
+	wantLines(t, got.Lines,
+		"would: install demo",
+		"changes: 1",
+	)
+	if got.Blocked {
+		t.Error("a stack with no declared env blocked on a missing env file")
+	}
+}
+
 func TestPlanPortAndNASClashBlocks(t *testing.T) {
 	f := newPlanFixture(t, "#!/bin/sh\necho 'changes: 0'\n")
 	f.settle(t)

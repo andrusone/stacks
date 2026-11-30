@@ -136,6 +136,13 @@ func TestDryRunCleanPrintsPlanAndChangesNothing(t *testing.T) {
 // A blocked stack exits 1 and still lists its would: lines.
 func TestDryRunBlockedStillListsWouldLines(t *testing.T) {
 	e, root, stacks := stackWithPlan(t)
+	// alpha must declare a value, or the stack needs no env file and cannot block (ST348).
+	toml := filepath.Join(stacks, "alpha", "stack.toml")
+	text, err := os.ReadFile(toml)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, toml, strings.Replace(string(text), "env = []", `env = ["A"]`, 1))
 	if err := os.Remove(filepath.Join(e.Cfg.EnvDir, "alpha.env")); err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +155,7 @@ func TestDryRunBlockedStillListsWouldLines(t *testing.T) {
 		t.Errorf("stderr %q, want empty", errs)
 	}
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
-	if want := "blocked: " + filepath.Join(e.Cfg.EnvDir, "alpha.env") + " is missing"; lines[0] != want {
+	if want := "blocked: " + filepath.Join(e.Cfg.EnvDir, "alpha.env") + " is missing; it must hold: A"; lines[0] != want {
 		t.Errorf("first line %q, want %q", lines[0], want)
 	}
 	if !strings.Contains(out, "would: install alpha step") {
