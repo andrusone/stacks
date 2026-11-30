@@ -39,13 +39,18 @@ STUB
 cat > "$T/bin/curl" <<'STUB'
 #!/usr/bin/env bash
 echo "curl $*" >> "$STUB_DIR/calls"
+if [ -f "$STUB_DIR/deaf" ]; then echo "curl: (7) Failed to connect" >&2; exit 7; fi
+if [ -f "$STUB_DIR/late" ] && [ "$(cat "$STUB_DIR/late")" -gt 0 ]; then
+  echo $(($(cat "$STUB_DIR/late") - 1)) > "$STUB_DIR/late"
+  echo "curl: (7) Failed to connect" >&2; exit 7
+fi
 if [ -f "$STUB_DIR/sick" ]; then echo DOWN; else echo UP; fi
 STUB
 chmod +x "$T/bin/systemctl" "$T/bin/ufw" "$T/bin/curl"
 export PATH="$T/bin:$PATH"
 
 step() { bash "$STEP" "$@"; }
-reset() { rm -f "$T/active" "$T/rule" "$T/sick" "$T/calls"; }
+reset() { rm -f "$T/active" "$T/rule" "$T/sick" "$T/deaf" "$T/late" "$T/calls"; }
 
 # (1) The step is small, shellcheck-clean and rejects a bad or missing argument.
 [ "$(wc -l < "$STEP")" -le 120 ] || fail "40-listen is over 120 lines"
@@ -75,8 +80,21 @@ grep -Fxq 'curl -fsS http://127.0.0.1:8080/health' "$T/calls" || fail "apply did
 reset
 step apply > /dev/null
 touch "$T/sick"
-if step apply > /dev/null 2> "$T/err"; then fail "apply passed with a health reply that is not UP"; fi
+if LISTEN_WAIT=2 step apply > /dev/null 2> "$T/err"; then fail "apply passed with a health reply that is not UP"; fi
 [ "$(wc -l < "$T/err")" -eq 1 ] || fail "health failure did not print exactly one line"
 grep -Fq 'gatus' "$T/err" || fail "health failure line does not name gatus"
+
+# (6) Gatus refuses the first two asks and listens on the third: apply still passes, after three asks.
+reset
+echo 2 > "$T/late"
+[ "$(step apply | tail -n 1)" = "changes: 2" ] || fail "apply did not pass when /health answered UP on the third ask"
+[ "$(grep -c '^curl ' "$T/calls")" -eq 3 ] || fail "apply did not ask /health three times"
+
+# (7) Gatus never listens: apply exits 1 with one line after LISTEN_WAIT=2 asks.
+reset
+touch "$T/deaf"
+if LISTEN_WAIT=2 step apply > /dev/null 2> "$T/err"; then fail "apply passed when /health never answered"; fi
+[ "$(wc -l < "$T/err")" -eq 1 ] || fail "silent /health did not print exactly one line"
+[ "$(grep -c '^curl ' "$T/calls")" -eq 2 ] || fail "apply did not stop after LISTEN_WAIT=2 asks"
 
 echo "ok: monitor-listen.test"

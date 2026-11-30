@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# MON-FR-05 (ST317): starts gatus.service and opens TCP 8080 to the LAN, then asks /health once.
+# MON-FR-05 (ST317): starts gatus.service and opens TCP 8080 to the LAN, then polls /health until it answers UP (LISTEN_WAIT seconds, default 30).
 # Usage: 40-listen plan|apply. Prints one line per change and ends "changes: n". Plan asks nothing
 # of curl. Root commands go through MON_SUDO (default sudo, empty means none). ufw is not enabled.
 set -euo pipefail
@@ -40,8 +40,15 @@ if ! rule_ok; then
   n=$((n + 1))
 fi
 if [ "$mode" = apply ]; then
-  reply="$(curl -fsS "http://127.0.0.1:$port/health" || true)"
-  if ! printf '%s\n' "$reply" | grep -Eqw UP; then
+  # Gatus may take a few seconds to listen after start: poll once a second, up to LISTEN_WAIT seconds.
+  wait="${LISTEN_WAIT:-30}"
+  up=0
+  for _ in $(seq "$wait"); do
+    reply="$(curl -fsS "http://127.0.0.1:$port/health" 2> /dev/null || true)"
+    if printf '%s\n' "$reply" | grep -Eqw UP; then up=1; break; fi
+    sleep 1
+  done
+  if [ "$up" -ne 1 ]; then
     echo "error: gatus /health on port $port did not answer UP; see journalctl -u gatus" >&2
     exit 1
   fi
