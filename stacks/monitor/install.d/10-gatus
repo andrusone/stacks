@@ -13,10 +13,16 @@ VER="v5.38.0"
 GOVER="$(sed -n 's/^go = "\(.*\)"$/\1/p' "$HERE/../mise.toml")"
 [ -n "$GOVER" ] || { echo "error: no go version in stacks/monitor/mise.toml" >&2; exit 1; }
 # A go on the PATH at the pin or newer builds it; otherwise mise installs the pin.
+# Checked from / because a mise shim re-resolves go from the cwd's mise.toml (the stack's pin, not installable here).
+# Sets GO to the absolute path of the go that answers.
 have_go() {
-  local v
-  v="$(go version 2>/dev/null | sed -n 's/^go version go\([0-9.]*\).*/\1/p')"
-  [ -n "$v" ] && [ "$(printf '%s\n%s\n' "$GOVER" "$v" | sort -V | head -n 1)" = "$GOVER" ]
+  local v p
+  p="$(cd / && command -v go)" || return 1
+  case "$p" in */shims/go) p="$(cd / && mise which go 2>/dev/null)" ;; esac
+  [ -x "$p" ] || return 1
+  v="$(cd / && "$p" version 2>/dev/null | sed -n 's/^go version go\([0-9.]*\).*/\1/p')"
+  [ -n "$v" ] && [ "$(printf '%s\n%s\n' "$GOVER" "$v" | sort -V | head -n 1)" = "$GOVER" ] || return 1
+  GO="$p"
 }
 
 case "${1:-}" in
@@ -47,7 +53,7 @@ if ! has_bin; then
   mkdir "$tmp/src"
   tar -xzf "$tmp/gatus.tar.gz" -C "$tmp/src" --strip-components=1
   if have_go; then
-    (cd "$tmp/src" && GOTOOLCHAIN=local go build -trimpath -o "$tmp/gatus" .)
+    (cd "$tmp/src" && GOTOOLCHAIN=local "$GO" build -trimpath -o "$tmp/gatus" .)
   else
     mise install "go@$GOVER" >&2
     (cd "$tmp/src" && GOTOOLCHAIN=local mise exec "go@$GOVER" -- go build -trimpath -o "$tmp/gatus" .)

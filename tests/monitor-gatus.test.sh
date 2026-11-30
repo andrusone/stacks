@@ -86,4 +86,18 @@ done
 if "$S" bogus > /dev/null 2>&1; then fail "accepted a bogus argument"; fi
 if "$S" > /dev/null 2>&1; then fail "accepted no argument"; fi
 
+# (7) A shim first on the PATH fails inside the stack folder (as mise does for the pin); a newer go outside it builds with no mise call.
+mkdir -p "$T/shim"
+cat > "$T/shim/go" <<STUB
+#!/usr/bin/env bash
+[ -e mise.toml ] && { echo "mise: go pin not installed here" >&2; exit 1; }
+exec "$T/bin/go" "\$@"
+STUB
+chmod +x "$T/shim/go"
+rm -rf "$MON_ROOT"; rm -f "$T/calls"
+(cd "$ROOT/stacks/monitor" && PATH="$T/shim:$PATH" MON_TEST_GO=1.26.11 "$S" apply > "$T/apply7") || fail "shim-first apply failed"
+! grep -q '^mise ' "$T/calls" || fail "shim-first: mise was called"
+grep -Fq 'go build' "$T/calls" || fail "shim-first: no build with the go outside the folder"
+[ -x "$MON_ROOT/v5.38.0/gatus" ] || fail "shim-first: no executable built"
+
 echo "ok: monitor-gatus.test"
