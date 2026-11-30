@@ -38,7 +38,11 @@ tar -czf "$T/gatus.tar.gz" -C "$T/src" gatus-5.38.0
 GOOD="$(sha256sum "$T/gatus.tar.gz" | cut -d' ' -f1)"
 WRONG="$(printf '0%.0s' $(seq 64))"
 
-export PATH="$T/bin:$PATH" MON_TEST_LOG="$T/calls" MON_ROOT="$T/root/monitor" MON_SUDO=""
+# Drop every PATH folder that holds a go (the host's own and its mise shims): the test sets the only go.
+CLEAN=""
+IFS=: read -ra DIRS <<< "$PATH"
+for d in "${DIRS[@]}"; do [ -x "$d/go" ] || CLEAN="${CLEAN:+$CLEAN:}$d"; done
+export PATH="$T/bin:$CLEAN" MON_TEST_LOG="$T/calls" MON_ROOT="$T/root/monitor" MON_SUDO=""
 export MON_GATUS_URL="file://$T/gatus.tar.gz"
 
 # (1) A wrong checksum stops with one line, and builds nothing.
@@ -86,16 +90,15 @@ done
 if "$S" bogus > /dev/null 2>&1; then fail "accepted a bogus argument"; fi
 if "$S" > /dev/null 2>&1; then fail "accepted no argument"; fi
 
-# (7) A shim first on the PATH fails inside the stack folder (as mise does for the pin); a newer go outside it builds with no mise call.
-mkdir -p "$T/shim"
-cat > "$T/shim/go" <<STUB
+# (7) The host's shape: a mise shim first on the PATH fails (no global go from /), then a newer real go builds with no mise call.
+mkdir -p "$T/opt/mise/shims"
+cat > "$T/opt/mise/shims/go" <<STUB
 #!/usr/bin/env bash
-[ -e mise.toml ] && { echo "mise: go pin not installed here" >&2; exit 1; }
-exec "$T/bin/go" "\$@"
+echo "mise: no go pinned here" >&2; exit 1
 STUB
-chmod +x "$T/shim/go"
+chmod +x "$T/opt/mise/shims/go"
 rm -rf "$MON_ROOT"; rm -f "$T/calls"
-(cd "$ROOT/stacks/monitor" && PATH="$T/shim:$PATH" MON_TEST_GO=1.26.11 "$S" apply > "$T/apply7") || fail "shim-first apply failed"
+(cd "$ROOT/stacks/monitor" && PATH="$T/opt/mise/shims:$PATH" MON_TEST_GO=1.26.11 "$S" apply > "$T/apply7") || fail "shim-first apply failed"
 ! grep -q '^mise ' "$T/calls" || fail "shim-first: mise was called"
 grep -Fq 'go build' "$T/calls" || fail "shim-first: no build with the go outside the folder"
 [ -x "$MON_ROOT/v5.38.0/gatus" ] || fail "shim-first: no executable built"
