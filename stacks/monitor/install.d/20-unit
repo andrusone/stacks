@@ -34,26 +34,18 @@ WantedBy=multi-user.target
 UNIT
 }
 
-# Writes into a folder the user can write to directly, otherwise through sudo.
-put() {
-  if [ -w "$unit_dir" ]; then
-    tee "$path" >/dev/null
-  else
-    sudo tee "$path" >/dev/null
-  fi
-}
-run() {
-  if [ -w "$unit_dir" ]; then "$@"; else sudo "$@"; fi
-}
+# Root commands go through MON_SUDO (default sudo, empty means none), as in 30-config: the read, the write and systemctl.
+SUDO="${MON_SUDO-sudo}"
+root_run() { ${SUDO:+"$SUDO"} "$@"; }
 enabled() { command -v systemctl >/dev/null 2>&1 && systemctl is-enabled --quiet "$unit" 2>/dev/null; }
 
 n=0
-if [ ! -f "$path" ] || ! expected | cmp -s - "$path"; then
+if ! root_run test -f "$path" || ! expected | root_run cmp -s - "$path"; then
   if [ "$mode" = plan ]; then
     echo "would: write unit $path"
   else
-    expected | put
-    run systemctl daemon-reload
+    expected | root_run tee "$path" >/dev/null
+    root_run systemctl daemon-reload
     echo "done: write unit $path"
   fi
   n=$((n + 1))
@@ -62,7 +54,7 @@ if ! enabled; then
   if [ "$mode" = plan ]; then
     echo "would: enable $unit"
   else
-    run systemctl enable "$unit" >/dev/null
+    root_run systemctl enable "$unit" >/dev/null
     echo "done: enable $unit"
   fi
   n=$((n + 1))
