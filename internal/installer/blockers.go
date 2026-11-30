@@ -39,6 +39,9 @@ func Blockers(in BlockerInput) []string {
 // envBlockers names the missing keys of Stack.Env in EnvFile, then the example file's content.
 // A file that cannot be read counts as missing, so every key is named.
 func envBlockers(in BlockerInput) []string {
+	if len(in.Stack.Env) == 0 {
+		return nil // env = [] (ST348): no values needed, so no file is required
+	}
 	data, err := os.ReadFile(in.EnvFile)
 	have := map[string]bool{}
 	if err == nil {
