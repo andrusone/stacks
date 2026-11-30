@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# MON-FR-06 (ST318): the monitor's prove-restart.sh with stub systemctl and curl in a temp folder.
+# MON-FR-06 (ST318, ST358): the monitor's prove-restart.sh with stub systemctl and curl in a temp folder.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -14,7 +14,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 export MON_SUDO="" PROVE_URL="http://stub.invalid:8080" PROVE_WAIT=2 STUB_DIR="$T"
 mkdir -p "$T/bin"
 
-# Stubs log each call to $STUB_DIR/calls. The files sick, restart_fails and statuses are the state they read.
+# Stubs log each call to $STUB_DIR/calls. The files sick, restart_fails, statuses and empty_polls are the state they read:
+# empty_polls is how many suites polls answer an empty list before statuses is served.
 cat > "$T/bin/systemctl" <<'STUB'
 #!/usr/bin/env bash
 echo "systemctl $*" >> "$STUB_DIR/calls"
@@ -28,7 +29,9 @@ cat > "$T/bin/curl" <<'STUB'
 echo "curl $*" >> "$STUB_DIR/calls"
 case "$*" in
   *"/health"*) if [ -f "$STUB_DIR/sick" ]; then printf 503; else printf 200; fi ;;
-  *"/api/v1/endpoints/statuses"*) cat "$STUB_DIR/statuses" ;;
+  *"/api/v1/suites/statuses"*)
+    n="$(cat "$STUB_DIR/empty_polls" 2>/dev/null || echo 0)"
+    if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$STUB_DIR/empty_polls"; printf '[]'; else cat "$STUB_DIR/statuses"; fi ;;
   *) echo "stub: unexpected curl $*" >&2; exit 1 ;;
 esac
 STUB
@@ -36,9 +39,9 @@ chmod +x "$T/bin/systemctl" "$T/bin/curl"
 export PATH="$T/bin:$PATH"
 
 step() { bash "$STEP" > "$T/out" 2> "$T/err"; }
-reset() { rm -f "$T/calls" "$T/sick" "$T/restart_fails"; : > "$T/out"; : > "$T/err"; }
+reset() { rm -f "$T/calls" "$T/sick" "$T/restart_fails" "$T/empty_polls"; : > "$T/out"; : > "$T/err"; }
 result() { printf '{"status":200,"timestamp":"%s"}' "$1"; }
-statuses() { printf '{"name":"site","group":"","key":"site","results":[%s]}\n' "$1" > "$T/statuses"; }
+statuses() { printf '[{"name":"site","group":"","key":"site","results":[%s]}]\n' "$1" > "$T/statuses"; }
 old="$(date -u -d '-1 day' +%Y-%m-%dT%H:%M:%S.123456789Z)"
 new="$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%S.987654321Z)"
 
@@ -64,6 +67,7 @@ step || fail "an old result did not pass: $(cat "$T/err")"
 [ ! -s "$T/err" ] || fail "an old result printed on stderr"
 [ "$(grep -c '^systemctl restart gatus.service$' "$T/calls")" -eq 1 ] || fail "restart of gatus was not run exactly once"
 ! grep -Eq 'reboot|shutdown' "$T/calls" || fail "the script rebooted or shut down"
+! grep -Fq 'endpoints/statuses' "$T/calls" || fail "read the endpoints list instead of the suites list"
 
 # (3) Only new results: FAIL, because nothing from before the restart is on the page.
 reset
@@ -87,5 +91,14 @@ statuses "$(result "$old")"
 touch "$T/restart_fails"
 expect_fail "systemctl restart"
 ! grep -Fq '/health' "$T/calls" || fail "polled /health after the restart failed"
+
+# (7) The suites list is empty on the first two polls and holds an old result on the third: ok restart, and the script
+# waited for the third poll before it restarted gatus.
+reset
+statuses "$(result "$old")"
+echo 2 > "$T/empty_polls"
+PROVE_WAIT=3 step || fail "a list that filled on the third poll did not pass: $(cat "$T/err")"
+[ "$(cat "$T/out")" = "ok restart" ] || fail "a list that filled on the third poll did not print exactly ok restart"
+[ "$(sed '/^systemctl restart/q' "$T/calls" | grep -c 'suites/statuses')" -eq 3 ] || fail "did not poll the suites list three times before the restart"
 
 echo "ok: monitor-restart.test"
