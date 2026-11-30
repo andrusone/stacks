@@ -25,6 +25,7 @@ STUB
 cat > "$T/bin/go" <<'STUB'
 #!/usr/bin/env bash
 echo "go $*" >> "$MON_TEST_LOG"
+if [ "$1" = version ]; then [ -n "${MON_TEST_GO:-}" ] || exit 2; echo "go version go$MON_TEST_GO linux/amd64"; exit 0; fi
 [ "$1" = build ] || exit 2
 out=""
 while [ $# -gt 0 ]; do if [ "$1" = -o ]; then out="$2"; shift; fi; shift; done
@@ -64,9 +65,24 @@ grep -Fq 'mise exec go@1.26.3 -- go build' "$T/calls" || fail "build did not run
 # (4) A rerun and the plan after it change nothing, and build nothing again.
 [ "$("$S" apply)" = "changes: 0" ] || fail "rerun did not end changes: 0"
 [ "$("$S" plan | tail -n 1)" = "changes: 0" ] || fail "plan after the rerun did not end changes: 0"
-[ "$(grep -c '^go ' "$T/calls")" -eq 1 ] || fail "a rerun built again"
+[ "$(grep -c '^go build' "$T/calls")" -eq 1 ] || fail "a rerun built again"
 
-# (5) Bad arguments exit non-zero.
+# (5) A go on the PATH at the pin or newer builds, with no mise call; an older one falls back to mise.
+for case in 1.26.11:none 1.26.3:none 1.25.9:mise; do
+  v="${case%%:*}"; want="${case##*:}"
+  rm -rf "$MON_ROOT"; rm -f "$T/calls"
+  MON_TEST_GO="$v" "$S" apply > "$T/apply5" || fail "apply with go $v on the PATH failed"
+  grep -Fq 'go build' "$T/calls" || fail "go $v: no build with the go on the PATH"
+  if [ "$want" = none ]; then
+    ! grep -q '^mise ' "$T/calls" || fail "go $v: mise was called"
+  else
+    grep -Fq 'mise install go@1.26.3' "$T/calls" || fail "go $v: mise did not install the pin"
+    grep -Fq 'mise exec go@1.26.3 -- go build' "$T/calls" || fail "go $v: build did not run through the pin"
+  fi
+  [ -x "$MON_ROOT/v5.38.0/gatus" ] || fail "go $v: no executable built"
+done
+
+# (6) Bad arguments exit non-zero.
 if "$S" bogus > /dev/null 2>&1; then fail "accepted a bogus argument"; fi
 if "$S" > /dev/null 2>&1; then fail "accepted no argument"; fi
 
