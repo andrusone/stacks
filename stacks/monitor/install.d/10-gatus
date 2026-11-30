@@ -12,6 +12,12 @@ root_run() { ${SUDO:+"$SUDO"} "$@"; }
 VER="v5.38.0"
 GOVER="$(sed -n 's/^go = "\(.*\)"$/\1/p' "$HERE/../mise.toml")"
 [ -n "$GOVER" ] || { echo "error: no go version in stacks/monitor/mise.toml" >&2; exit 1; }
+# A go on the PATH at the pin or newer builds it; otherwise mise installs the pin.
+have_go() {
+  local v
+  v="$(go version 2>/dev/null | sed -n 's/^go version go\([0-9.]*\).*/\1/p')"
+  [ -n "$v" ] && [ "$(printf '%s\n%s\n' "$GOVER" "$v" | sort -V | head -n 1)" = "$GOVER" ]
+}
 
 case "${1:-}" in
   plan | apply) mode="$1" ;;
@@ -40,8 +46,12 @@ if ! has_bin; then
   fi
   mkdir "$tmp/src"
   tar -xzf "$tmp/gatus.tar.gz" -C "$tmp/src" --strip-components=1
-  mise install "go@$GOVER" >&2
-  (cd "$tmp/src" && GOTOOLCHAIN=local mise exec "go@$GOVER" -- go build -trimpath -o "$tmp/gatus" .)
+  if have_go; then
+    (cd "$tmp/src" && GOTOOLCHAIN=local go build -trimpath -o "$tmp/gatus" .)
+  else
+    mise install "go@$GOVER" >&2
+    (cd "$tmp/src" && GOTOOLCHAIN=local mise exec "go@$GOVER" -- go build -trimpath -o "$tmp/gatus" .)
+  fi
   root_run mkdir -p "$ROOT/$VER"
   root_run install -m 0755 "$tmp/gatus" "$ROOT/$VER/gatus"
   echo "done: build gatus $VER into $ROOT/$VER"
