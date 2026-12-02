@@ -2,7 +2,7 @@
 
 **Serves:** workbench:OC12
 **Tier:** homelab
-**Status:** proposed 2026-11-19
+**Status:** retired 2026-12-02. Replaced by workbench:OC22 (`outcomes/oc22-stack-core.md`), the core stack on systemd without Docker. See [RETIRED.md](RETIRED.md).
 
 Two identical core nodes answer DNS and serve time for the LAN. This spec is the redesign of `network/stacks/core`; `network` is read for the zone and the old settings and is not edited. Only the rung needed now is written (D12); later rungs are written from friction.
 
