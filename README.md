@@ -5,4 +5,5 @@ Each service in the homelab runs on its own VM, declared in one stack map and de
 **Status:** spec accepted 2026-11-14. No code and no git repo yet.
 
 - Spec: [docs/SPEC-stacks.md](docs/SPEC-stacks.md) (serves workbench:OC2)
+- Monitor stack runbook: [docs/RUNBOOK-stack-monitor.md](docs/RUNBOOK-stack-monitor.md) (serves workbench:OC21)
 - Outcomes and stories live in the workbench: `../workbench/outcomes/` (OC2–OC6, project `network`)
