@@ -6,7 +6,7 @@
 
 The monitor is a stack of the installer in [SPEC-installer.md](SPEC-installer.md): a folder `stacks/monitor/` holding `stack.toml`, `example.env` and executable steps. The installer knows nothing about it (SI-FR-11). Gatus runs under systemd as the user `monitor`, with no Docker and no compose. It is configured from one file of checks that the owner edits by hand (`workbench:prototypes/pro001-gatus-config.yaml`, the file PRO001 proved on a dev VM); this stack copies it unchanged and adds nothing to it.
 
-Everything here is new and independent of the older monitor in `compose/monitor/` and its spec ([SPEC-health.md](SPEC-health.md), OC8), which are reference only: not copied, changed or extended. Its generator, health files, ntfy, Beszel and heartbeat are not part of this stack at MVP 1. New files go only in `stacks/monitor/` and `tests/`.
+Everything here is new and independent of the older Docker monitor, whose spec is [SPEC-health.md](SPEC-health.md) (OC8), which is reference only: not copied, changed or extended. Its generator, health files, ntfy, Beszel and heartbeat are not part of this stack at MVP 1. New files go only in `stacks/monitor/` and `tests/`.
 
 The stack's own layout (not an installer contract): its `install` step runs the executable files in `stacks/monitor/install.d/` in name order, each taking `plan` or `apply` as the installer's `install` step does and printing `would:` or `done:` lines and `changes: n`; `install` adds the counts. Its `check` step runs `stacks/monitor/check.d/` the same way. One file per concern keeps each file small and lets stories touch separate files.
 
