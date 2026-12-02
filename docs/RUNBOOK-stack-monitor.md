@@ -1,0 +1,65 @@
+# Runbook: the monitor stack (install and check)
+
+**Serves:** workbench:OC21 (MON-FR-01). The design is in [SPEC-monitor.md](SPEC-monitor.md); the stack is `stacks/monitor/`.
+
+The monitor is Gatus on its own VM, run as a systemd unit (no Docker). It reads one checks file and shows the results on a page on port 8080, reachable from the LAN only.
+
+## Before you start
+
+The VM needs git, mise, Go, ufw and systemd, and `/svr` mounted. The `machine` repo's server profile (`--profile server`) sets these up. Run the commands below as your normal user in a shell on the VM, not as root; the installer calls `sudo` itself.
+
+## 1. Clone and plan
+
+```bash
+git clone https://github.com/andrusone/stacks.git ~/src/stacks
+cd ~/src/stacks
+./setup-stacks.sh --stack monitor      # the plan: "would:" lines, and "changes: n"; changes nothing
+```
+
+## 2. Install
+
+```bash
+./setup-stacks.sh --stack monitor --apply   # builds Gatus (a few minutes), starts it
+./setup-stacks.sh --stack monitor --apply   # run it again: the last line is "changes: 0"
+```
+
+The first run creates the `monitor` user and the `/svr/monitor` folders, builds Gatus v5.38.0 from its pinned source tarball (the install stops if the tarball's SHA-256 differs), writes `gatus.service`, copies the checks file, starts the unit and allows port 8080 from `10.10.0.0/16`.
+
+**Nothing goes in `/etc/stacks/monitor.env`.** The stack has `env = []` in `stacks/monitor/stack.toml`, and `stacks/monitor/example.env` holds no keys, so no env file is read or required. Do not create one.
+
+## 3. Check
+
+```bash
+./setup-stacks.sh --check --stack monitor   # "monitor: ok" when every check passes
+curl -i http://127.0.0.1:8080/health        # HTTP 200 and "status":"UP"
+```
+
+When something is wrong, `--check` prints `monitor: not ok` with the failing check and a fix line. From another machine on the LAN, the page is `http://<VM address>:8080`.
+
+## 4. Where things are
+
+| What | Where |
+|---|---|
+| Gatus binary | `/opt/monitor/v5.38.0/gatus`, linked from `/opt/monitor/current` |
+| Unit | `/etc/systemd/system/gatus.service`: user `monitor`, one capability (`CAP_NET_RAW`), enabled at boot |
+| Checks | `/svr/monitor/config/config.yaml`, a copy of `stacks/monitor/config.yaml` |
+| Storage setting | `/svr/monitor/config/storage.yaml` (SQLite) |
+| History | `/svr/monitor/data/data.db` |
+| Logs and backup folders | `/svr/monitor/logs` and `/svr/monitor/backup`: made, and no step writes to them yet |
+| Firewall | one ufw rule: 8080/tcp from `10.10.0.0/16` |
+
+To change the checks, edit `stacks/monitor/config.yaml` in git, then run the `--apply` command again. It copies the file over the one on the VM and counts one change. Gatus reloads the file without a restart.
+
+## 5. Check that history survives a restart
+
+```bash
+cd ~/src/stacks
+bash stacks/monitor/prove-restart.sh        # prints "ok restart"
+```
+
+This restarts `gatus.service`, so the page is down for a few seconds. It proves that a result from before the restart is still on the page.
+
+## Left rough on purpose
+
+- **Backup:** not in the monitor stack yet; [SPEC-monitor.md](SPEC-monitor.md) adds it at a later MVP.
+- **Phone alert and the outside heartbeat:** not in the monitor stack at MVP 1 (SPEC-monitor.md).
