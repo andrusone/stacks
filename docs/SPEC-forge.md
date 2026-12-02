@@ -1,6 +1,6 @@
 # Forge: where the work lives, and can be rebuilt alone
 
-**Serves:** workbench:OC6, workbench:OC7
+**Serves:** workbench:OC23
 **Tier:** homelab
 **Status:** retired 2026-12-02. Replaced by workbench:OC23 (`outcomes/oc23-stack-forgejo.md`), the Forgejo stack on systemd without Docker. See [RETIRED.md](RETIRED.md).
 

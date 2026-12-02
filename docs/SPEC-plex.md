@@ -1,6 +1,6 @@
 # plex: Plex, Kometa and plexcurator in Docker, rebuilt from nothing
 
-**Serves:** workbench:OC14
+**Serves:** workbench:OC25
 **Tier:** homelab
 **Status:** retired 2026-12-02. Replaced by workbench:OC25 (`outcomes/oc25-stack-plex.md`), the Plex stack on systemd without Docker. See [RETIRED.md](RETIRED.md).
 
