@@ -1,10 +1,12 @@
 # Runbook: the forge and the runner on two new Ubuntu Server VMs
 
+**Status:** retired 2026-12-02: its VM setup steps went with ST381 (`RUNBOOK-monitor.md` was removed there), and OC23 and OC24 will write a new runbook from `setup-stacks.sh`. See [RETIRED.md](RETIRED.md).
+
 The steps to build the forge (FG-FR-15) and then the runner on two fresh VMs made from the golden image. On your own computer you need git, ssh and scp, and the git checkout of this repo you already have. Each command says what tool it uses and where it runs.
 
 ## 0. What you supply, that no agent can
 
-- **Two VMs**, each cloned by you from the golden image, named with `hostbook next-name --phys v --env p --intent c --os x` before the clone and added with `hostbook add <name> <address>` (the `hostbook` console does the same), and set up as the removed `RUNBOOK-monitor.md` (ST381) section 1 says. The image's steps are in [REF-golden-image.md](REF-golden-image.md); this runbook does not repeat them. Write the addresses down: the forge's is `FORGE_BIND`, the runner's is the one you ssh to.
+- **Two VMs**, each cloned by you from the golden image, named with `hostbook next-name --phys v --env p --intent c --os x` before the clone and added with `hostbook add <name> <address>` (the `hostbook` console does the same), and set up as the monitor's steps went (see the note at the top). The image's steps are in [REF-golden-image.md](REF-golden-image.md); this runbook does not repeat them. Write the addresses down: the forge's is `FORGE_BIND`, the runner's is the one you ssh to.
 - **A second disk for the forge VM**, 20 GB to start, on TrueNAS iSCSI storage. You add it in Proxmox, format it and mount it at `/data` (section 3). Forgejo keeps its data on this disk, not on the NAS share.
 - **The forge admin's email address**, which the setup script asks you for in section 4. The admin password the script generates for you; you do not make one.
 - **The runner's one-time registration token**, made on the forge's page once the forge is up (section 5).
@@ -14,7 +16,7 @@ No secret is ever written to git or to a story. The secrets go in the `.env` fil
 
 ## 1. Make the two VMs
 
-Clone each VM from the golden image, name and address it with `hostbook`, and set it up as section 0 says (the steps were in the removed `RUNBOOK-monitor.md` (ST381) section 1).
+Clone each VM from the golden image, name and address it with `hostbook`, and set it up as section 0 says (those steps went with ST381; see the note at the top).
 
 Then, in the Proxmox web page, add the second disk to the forge VM only: the forge VM, **Hardware**, **Add**, **Hard Disk**, 20 GB, on the TrueNAS iSCSI storage. Start the forge VM. The runner VM gets no second disk.
 
@@ -22,7 +24,7 @@ Go on to section 2.
 
 ## 2. Get the repo onto the forge VM and connect
 
-The forge VM clones the repo from the NAS share, so it needs no bundle, no `scp` and no key of yours. The share's clone must be on branch `main` (a CIFS share has no executable bit, so run from the VM's own clone, never from the share), as [RUNBOOK-host.md](RUNBOOK-host.md) section 1 and the removed `RUNBOOK-monitor.md` (ST381) section 2 say.
+The forge VM clones the repo from the NAS share, so it needs no bundle, no `scp` and no key of yours. The share's clone must be on branch `main` (a CIFS share has no executable bit, so run from the VM's own clone, never from the share), as [RUNBOOK-host.md](RUNBOOK-host.md) section 1 says.
 
 ### 2a. Connect to the forge VM (on your own computer)
 
@@ -42,7 +44,7 @@ git clone -b main /nas/projects/andrusone/stacks ~/stacks      # git, on the for
 cd ~/stacks      # cd, on the forge VM
 ```
 
-The forge's backup folder, `/nas/cloud-backup/services/forge/backup`, is made by `host/nas-layout.sh`, run once, as the removed `RUNBOOK-monitor.md` (ST381) section 2 says. Do not make it by hand.
+The forge's backup folder, `/nas/cloud-backup/services/forge/backup`, is made by `host/nas-layout.sh`, run once. Do not make it by hand.
 
 ## 3. Forge VM: format and mount the data disk
 
