@@ -2,7 +2,7 @@
 
 **Serves:** workbench:OC13
 **Tier:** homelab
-**Status:** proposed 2026-11-19
+**Status:** retired 2026-12-02. Replaced by workbench:OC26 (`outcomes/oc26-stack-qbt.md`), the qBittorrent stack on systemd without Docker. See [RETIRED.md](RETIRED.md).
 
 The downloader VM keeps what works today: Mullvad's own daemon owns the tunnel, `mullvad-health.sh` rolls over to the next relay, and `summarize-mullvad-health.py` is the owner's measure of reliability. This spec moves those scripts into this repo unchanged and adds only what is missing. Only the rung needed now is written (D12). `network` is read, not edited.
 

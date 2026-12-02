@@ -2,7 +2,7 @@
 
 **Serves:** workbench:OC15
 **Tier:** homelab
-**Status:** proposed 2026-11-21
+**Status:** retired 2026-12-02. Nothing replaced it: no live outcome carries the device health checks (OC15 has no successor). See [RETIRED.md](RETIRED.md).
 
 The monitor (OC8, `SPEC-health.md`) answers the four questions for the physical devices the stacks sit on, with its existing Gatus checks and nothing new written but one generator option. Only the rung needed now is written (D12). The devices come from the zone file, not from a list the owner gives: the ER8411 gateway and firewall (`ppno1`, 10.10.8.1), the TL-SG3428X-M2 switch (`ppno2`, 10.10.8.2), the OC200 Omada controller (`ppno3`, 10.10.8.3), TrueNAS (`ppsx1`, 10.10.8.20) and Proxmox #1 (`ppcx1`, 10.10.8.21). Access points are managed through the controller and are a later rung (they need its API and a read-only account the owner makes, working rule 17).
 

@@ -2,7 +2,7 @@
 
 **Serves:** workbench:OC6, workbench:OC7
 **Tier:** homelab
-**Status:** proposed 2026-11-15
+**Status:** retired 2026-12-02. Replaced by workbench:OC23 (`outcomes/oc23-stack-forgejo.md`), the Forgejo stack on systemd without Docker. See [RETIRED.md](RETIRED.md).
 
 The forge is the self-hosted Forgejo that holds every repo, runs the pull requests, and with its runner runs `mise run check` on every push (workbench D07). This spec says what must be true so that the place the work lives is small, stands alone, is watched from its first boot, and can be rebuilt from nothing in an afternoon at most. The requirements marked OC7 are the part of the outcome about no outside gate (rate limits, exit to another host, cost); the rest is OC6.
 

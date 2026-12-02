@@ -2,7 +2,7 @@
 
 **Serves:** workbench:OC14
 **Tier:** homelab
-**Status:** proposed 2026-11-20
+**Status:** retired 2026-12-02. Replaced by workbench:OC25 (`outcomes/oc25-stack-plex.md`), the Plex stack on systemd without Docker. See [RETIRED.md](RETIRED.md).
 
 Plex Media Server and Kometa move to containers; plexcurator is packaged, not rewritten: its code moves into this repo unchanged and only its configuration paths change. Only the rung needed now is written (D12). `network` is read, not edited. The old stack is `network/stacks/plex`.
 
