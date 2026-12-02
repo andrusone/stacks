@@ -6,19 +6,19 @@ Start every VM from the golden image ([REF-golden-image.md](REF-golden-image.md)
 
 ## 0. Name and address each VM first
 
-Production hosts are `v` (virtual) with environment `p`. Before any VM's first clone, take its name with `hostbook next-name --phys v --env p --intent c --os x`, then give it its fixed address and add it with `hostbook add <name> <address>` (see the removed `RUNBOOK-monitor.md` (ST381) section 1). The `hostbook` console does the same. Write the address down: the monitor and the DNS node need it.
+Production hosts are `v` (virtual) with environment `p`. Before any VM's first clone, take its name with `hostbook next-name --phys v --env p --intent c --os x`, then give it its fixed address and add it with `hostbook add <name> <address>` (those monitor steps went with ST381; see [RETIRED.md](RETIRED.md)). The `hostbook` console does the same. Write the address down: the monitor and the DNS node need it.
 
 ## 1. Once, from any VM with the share mounted: `host/nas-layout.sh`
 
 Clone the repo first ([RUNBOOK-host.md](RUNBOOK-host.md) step 1), then run `./host/nas-layout.sh` once from the clone. It makes the NAS folders the forge and the monitor back up to, so they must exist before those VMs run their backups. It needs the TrueNAS share mounted, which the golden image does.
 
-**The NAS clone must be current.** The VMs clone the repo from `/nas/projects/andrusone/stacks`, so that clone must be on `main` and up to date before any VM's first clone. Until the owner schedules a refresh, run it by hand on the Linux machine that holds the share: `git -C /nas/projects/andrusone/stacks pull --ff-only` (git, on that machine). The monitor then pulls from GitHub itself once its deploy key is in (the removed `RUNBOOK-monitor.md` (ST381) section 2).
+**The NAS clone must be current.** The VMs clone the repo from `/nas/projects/andrusone/stacks`, so that clone must be on `main` and up to date before any VM's first clone. Until the owner schedules a refresh, run it by hand on the Linux machine that holds the share: `git -C /nas/projects/andrusone/stacks pull --ff-only` (git, on that machine). The monitor then pulls from GitHub itself once its deploy key is in (those steps went with ST381; see [RETIRED.md](RETIRED.md)).
 
 On the monitor page: no VM comes up in this step, so nothing new shows.
 
 ## 2. The monitor
 
-It needs nothing, not even DNS. Its steps, including the six values in the removed monitor `.env`, are in the removed `RUNBOOK-monitor.md` (ST381). Its state backup runs nightly once the NAS folder exists (the removed `RUNBOOK-monitor.md` (ST381) section 4c).
+It needs nothing, not even DNS. Its steps went with ST381 (see [RETIRED.md](RETIRED.md)); its runbook is [RUNBOOK-stack-monitor.md](RUNBOOK-stack-monitor.md). Its state backup runs nightly once the NAS folder exists.
 
 On the monitor page: open `http://<MONITOR_BIND>:<GATUS_PORT>`. Within 2 minutes it lists the `starter` target with host, service and right answer up. Each later stack shows here once it has a health file.
 

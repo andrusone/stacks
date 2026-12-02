@@ -10,6 +10,10 @@ What was removed or retired from this repo, and what replaced each. Retired spec
 - [SPEC-qbt.md](SPEC-qbt.md): replaced by workbench:OC26 (`outcomes/oc26-stack-qbt.md`).
 - [SPEC-devices.md](SPEC-devices.md): nothing replaced it; OC15 has no successor outcome.
 
+## Runbooks (Status: retired 2026-12-02)
+
+- [RUNBOOK-forge.md](RUNBOOK-forge.md): nothing replaced it yet; OC23 and OC24 will write a new runbook from [setup-stacks.sh](../setup-stacks.sh).
+
 ## Removed in ST381 (commit e1566b4)
 
 - `setup.sh`: replaced by [setup-stacks.sh](../setup-stacks.sh).
