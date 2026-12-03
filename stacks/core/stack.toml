@@ -1,0 +1,8 @@
+name = "core"
+meaning = "Core node: DNS and time for the LAN, from stacks/core (systemd, no Docker)"
+version = "0.1.0"
+user = "core"
+units = ["named.service", "unbound.service", "chrony.service"]
+ports = [53, 123]
+nas_paths = []
+env = ["CORE_ROLE", "CORE_PEER", "CORE_ZONE_URL", "CORE_LAN", "CORE_ADMIN"]
