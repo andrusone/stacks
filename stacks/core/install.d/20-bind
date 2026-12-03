@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# CORE-FR-03 (ST398): BIND listens on 127.0.0.1 port 5353 only, has recursion off, and is primary for the core zone.
+# Usage: 20-bind plan|apply. Prints one would: or done: line per change and ends "changes: n".
+# Reads CORE_PEER and CORE_ZONE_FILE (default db.core.andrusonline.com) from CORE_ENV (default /etc/stacks/core.env), never sourced.
+# CORE_ROOT (default empty) is the prefix of /etc/bind and /svr/core/data. A zone that fails named-checkzone stops the step before any write.
+# Root commands go through CORE_SUDO (default sudo, empty means none).
+set -euo pipefail
+
+case "${1:-}" in
+  plan | apply) mode="$1" ;;
+  *) echo "error: 20-bind takes plan or apply" >&2; exit 1 ;;
+esac
+
+ENV_FILE="${CORE_ENV:-/etc/stacks/core.env}"
+SUDO="${CORE_SUDO-sudo}"
+root_run() { ${SUDO:+"$SUDO"} "$@"; }
+
+[ -r "$ENV_FILE" ] || { echo "error: $ENV_FILE is missing; the installer blocks until it exists" >&2; exit 1; }
+env_value() {
+  local line
+  line="$(grep -E "^$1=" "$ENV_FILE" | tail -n 1 || true)"
+  line="${line#"$1="}"
+  printf '%s\n' "${line//\"/}"
+}
+peer="$(env_value CORE_PEER)"
+file="$(env_value CORE_ZONE_FILE)"
+file="${file:-db.core.andrusonline.com}"
+[ -n "$peer" ] || { echo "error: CORE_PEER is not set in $ENV_FILE" >&2; exit 1; }
+
+root="${CORE_ROOT:-}"
+zone_path="/svr/core/data/zone/$file"
+zone_copy="$root$zone_path"
+bind_dir="$root/etc/bind"
+[ -r "$zone_copy" ] || { echo "error: no zone file at $zone_path; the 05-zone step copies it" >&2; exit 1; }
+# shellcheck disable=SC2016
+origin="$(awk '$1 == "$ORIGIN" { print $2; exit }' "$zone_copy")"
+[ -n "$origin" ] || { echo "error: $zone_path has no \$ORIGIN line" >&2; exit 1; }
+zone="${origin%.}"
+named-checkzone "$zone" "$zone_copy" > /dev/null || exit 1
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+cat > "$tmp/named.conf.options" <<EOF
+options {
+	directory "/var/cache/bind";
+	listen-on port 5353 { 127.0.0.1; };
+	listen-on-v6 { none; };
+	recursion no;
+	allow-transfer { $peer; };
+};
+EOF
+cat > "$tmp/named.conf.local" <<EOF
+zone "$zone" {
+	type primary;
+	file "$zone_path";
+};
+EOF
+
+n=0
+changed=0
+for name in named.conf.options named.conf.local; do
+  if cmp -s "$tmp/$name" "$bind_dir/$name" 2> /dev/null; then continue; fi
+  if [ "$mode" = plan ]; then
+    echo "would: write /etc/bind/$name"
+  else
+    root_run mkdir -p "$bind_dir"
+    root_run cp "$tmp/$name" "$bind_dir/$name"
+    echo "done: write /etc/bind/$name"
+  fi
+  n=$((n + 1))
+  changed=1
+done
+if [ "$changed" -eq 1 ]; then
+  if [ "$mode" = plan ]; then
+    echo "would: restart named"
+  else
+    named-checkconf || { echo "error: named-checkconf failed; named was not restarted" >&2; exit 1; }
+    root_run systemctl enable named
+    root_run systemctl restart named
+    echo "done: restart named"
+  fi
+  n=$((n + 1))
+fi
+echo "changes: $n"
