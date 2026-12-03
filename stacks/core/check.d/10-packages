@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# CORE-FR-08 (ST402): bind9, bind9-utils, unbound and chrony are installed. One line per missing package and exit 1; nothing and exit 0 otherwise.
+set -uo pipefail
+
+fails=0
+for pkg in bind9 bind9-utils unbound chrony; do
+  if [ "$(dpkg-query -W -f "\${Status}" "$pkg" 2> /dev/null || true)" != "install ok installed" ]; then
+    echo "not ok: $pkg is not installed"
+    fails=$((fails + 1))
+  fi
+done
+[ "$fails" -eq 0 ] || exit 1

@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# CORE-FR-08 (ST402): the four folders under /svr/core exist, and the first A record of the zone is answered by 127.0.0.1.
+# One line per failure and exit 1; nothing and exit 0 otherwise. Reads CORE_ZONE_FILE (default db.core.andrusonline.com) from CORE_ENV.
+# CORE_ROOT (default empty) is the prefix of /svr/core.
+set -uo pipefail
+
+ENV_FILE="${CORE_ENV:-/etc/stacks/core.env}"
+[ -r "$ENV_FILE" ] || { echo "not ok: $ENV_FILE is missing"; exit 1; }
+file="$(grep -E '^CORE_ZONE_FILE=' "$ENV_FILE" | tail -n 1 | cut -d= -f2- | tr -d '"' || true)"
+file="${file:-db.core.andrusonline.com}"
+
+root="${CORE_ROOT:-}"
+fails=0
+for dir in data logs config backup; do
+  if [ ! -d "$root/svr/core/$dir" ]; then
+    echo "not ok: /svr/core/$dir is missing"
+    fails=$((fails + 1))
+  fi
+done
+
+path="$root/svr/core/data/zone/$file"
+# shellcheck disable=SC2016
+origin="$(awk '$1 == "$ORIGIN" { print $2; exit }' "$path" 2> /dev/null || true)"
+read -r name addr < <(awk '{ sub(/;.*/, "") } { for (i = 2; i < NF; i++) if ($i == "A") { print $1, $(i + 1); exit } }' "$path" 2> /dev/null || true)
+if [ -z "${addr:-}" ]; then
+  echo "not ok: no A record in /svr/core/data/zone/$file"
+  fails=$((fails + 1))
+else
+  case "$name" in
+    '@') fqdn="$origin" ;;
+    *.) fqdn="$name" ;;
+    *) fqdn="$name.$origin" ;;
+  esac
+  answer="$(dig +short @127.0.0.1 "$fqdn" 2> /dev/null || true)"
+  if ! printf '%s\n' "$answer" | grep -Fxq "$addr"; then
+    echo "not ok: dig @127.0.0.1 $fqdn did not return $addr"
+    fails=$((fails + 1))
+  fi
+fi
+[ "$fails" -eq 0 ] || exit 1

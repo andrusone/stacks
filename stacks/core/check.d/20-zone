@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# CORE-FR-08 (ST402): the served copy of the zone passes named-checkzone. One line and exit 1 on failure; nothing and exit 0 otherwise.
+# Reads CORE_ZONE_FILE (default db.core.andrusonline.com) from CORE_ENV. CORE_ROOT (default empty) is the prefix of /svr/core.
+set -uo pipefail
+
+ENV_FILE="${CORE_ENV:-/etc/stacks/core.env}"
+[ -r "$ENV_FILE" ] || { echo "not ok: $ENV_FILE is missing"; exit 1; }
+file="$(grep -E '^CORE_ZONE_FILE=' "$ENV_FILE" | tail -n 1 | cut -d= -f2- | tr -d '"' || true)"
+file="${file:-db.core.andrusonline.com}"
+
+path="${CORE_ROOT:-}/svr/core/data/zone/$file"
+if [ ! -r "$path" ]; then
+  echo "not ok: no zone copy at /svr/core/data/zone/$file"
+  exit 1
+fi
+# shellcheck disable=SC2016
+zone="$(awk '$1 == "$ORIGIN" { print $2; exit }' "$path")"
+zone="${zone%.}"
+if [ -z "$zone" ] || ! named-checkzone "$zone" "$path" > /dev/null 2>&1; then
+  echo "not ok: named-checkzone fails on /svr/core/data/zone/$file"
+  exit 1
+fi
