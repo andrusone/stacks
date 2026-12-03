@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# CORE-FR-05 (ST400): writes /etc/chrony/conf.d/core.conf (allow CORE_LAN, one upstream pool) and enables and restarts chrony when the file changed.
+# Usage: 40-chrony plan|apply. Prints one line per change and ends "changes: n". CORE_LAN is read from CORE_ENV
+# (default /etc/stacks/core.env) and refused with one line when it is not an IPv4 CIDR. Root commands go through CORE_SUDO
+# (default sudo, empty means none). CORE_ROOT (default empty) is the folder the path sits under, so tests use a temp folder.
+set -euo pipefail
+
+case "${1:-}" in
+  plan | apply) mode="$1" ;;
+  *) echo "error: 40-chrony takes plan or apply" >&2; exit 1 ;;
+esac
+
+env_file="${CORE_ENV:-/etc/stacks/core.env}"
+root="${CORE_ROOT-}"
+path="$root/etc/chrony/conf.d/core.conf"
+SUDO="${CORE_SUDO-sudo}"
+root_run() { ${SUDO:+"$SUDO"} "$@"; }
+
+# A missing file or no CORE_LAN line leaves lan empty, which the check below refuses with one line.
+lan="$(grep -h '^CORE_LAN=' "$env_file" 2> /dev/null | tail -n 1 | cut -d= -f2- | tr -d "\"'" || true)"
+octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+cidr="^($octet\.){3}$octet/(3[0-2]|[12]?[0-9])$"
+if ! [[ "$lan" =~ $cidr ]]; then
+  echo "error: CORE_LAN in $env_file is missing or not an IPv4 CIDR (e.g. 192.0.2.0/24)" >&2
+  exit 1
+fi
+
+expected() {
+  printf 'allow %s\npool ntp.ubuntu.com iburst maxsources 4\n' "$lan"
+}
+
+n=0
+if ! root_run test -f "$path" || ! expected | root_run cmp -s - "$path"; then
+  if [ "$mode" = plan ]; then
+    echo "would: write $path, then restart chrony"
+  else
+    root_run mkdir -p "$(dirname "$path")"
+    expected | root_run tee "$path" > /dev/null
+    root_run systemctl enable chrony > /dev/null
+    root_run systemctl restart chrony
+    echo "done: write $path, restart chrony"
+  fi
+  n=1
+fi
+echo "changes: $n"
