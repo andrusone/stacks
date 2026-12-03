@@ -150,6 +150,12 @@ healthy
 printf '%s\n' '$ORIGIN core.andrusonline.com.' '@ IN NS ns1.core.andrusonline.com.' > "$ZONE_COPY"
 run 40-answer
 expect_fail "no A record" "no A record"
+# A trailing comment after the A record must not hide it.
+healthy
+printf '%s\n' '$ORIGIN core.andrusonline.com.' '@ IN NS ns1.core.andrusonline.com.' 'ns1 IN A 10.10.0.2 ; the primary' > "$ZONE_COPY"
+run 40-answer
+[ "$rc" -eq 0 ] && [ -z "$out" ] || fail "A record with a trailing comment: rc $rc, output '$out'"
+grep -Fxq 'dig +short @127.0.0.1 ns1.core.andrusonline.com.' "$T/calls" || fail "A record with a trailing comment: did not ask for ns1"
 healthy
 run 40-answer
 grep -Fxq 'dig +short @127.0.0.1 ns1.core.andrusonline.com.' "$T/calls" || fail "40-answer did not ask 127.0.0.1 for the first A record's full name"
