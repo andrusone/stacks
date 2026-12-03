@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+# CORE-FR-06 (ST396): the core stack's install step 05-zone with a local bare repository as origin, a stub named-checkzone and stub chown, in a temp folder.
+# shellcheck disable=SC2016
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+ROOT="$(cd "$HERE/.." && pwd -P)"
+STEP="$ROOT/stacks/core/install.d/05-zone"
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+# Nothing here may touch the real system: CORE_ROOT points into the temp folder and root commands run as the stubs.
+export STUB_DIR="$T" CORE_ENV="$T/core.env" CORE_ROOT="$T/root" CORE_SUDO="$T/bin/rootcmd"
+mkdir -p "$T/bin"
+ZONE_FILE=db.core.andrusonline.com
+REPO="$T/root/svr/core/data/zone-repo"
+ZONE_DST="$T/root/svr/core/data/zone/$ZONE_FILE"
+
+# named-checkzone: passes unless the zone holds the word "broken"; its one error line goes to stderr.
+cat > "$T/bin/named-checkzone" <<'STUB'
+#!/usr/bin/env bash
+echo "named-checkzone $*" >> "$STUB_DIR/calls"
+if grep -q broken "$2"; then echo "zone $1: broken record in $2" >&2; exit 1; fi
+echo "zone $1/IN: loaded serial 1 OK"
+STUB
+cat > "$T/bin/rootcmd" <<'STUB'
+#!/usr/bin/env bash
+echo "root $*" >> "$STUB_DIR/calls"
+[ "${1:-}" = -n ] && shift
+exec "$@"
+STUB
+cat > "$T/bin/chown" <<'STUB'
+#!/usr/bin/env bash
+echo "chown $*" >> "$STUB_DIR/calls"
+STUB
+chmod +x "$T/bin/named-checkzone" "$T/bin/rootcmd" "$T/bin/chown"
+export PATH="$T/bin:$PATH"
+
+GOOD=$(printf '%s\n' '$ORIGIN core.andrusonline.com.' '$TTL 3600' \
+  '@ IN SOA ns1.core.andrusonline.com. hostmaster.core.andrusonline.com. 1 3600 900 604800 300' \
+  '@ IN NS ns1.core.andrusonline.com.' 'ns1 IN A 10.10.0.2')
+NEWER=$(printf '%s\n' '$ORIGIN core.andrusonline.com.' '$TTL 3600' \
+  '@ IN SOA ns1.core.andrusonline.com. hostmaster.core.andrusonline.com. 2 3600 900 604800 300' \
+  '@ IN NS ns1.core.andrusonline.com.' 'ns1 IN A 10.10.0.3')
+BROKEN=$(printf '%s\n' '$ORIGIN core.andrusonline.com.' 'broken IN A not-an-address')
+
+# make_origin <bare dir> <zone body> [file name]: a bare repository whose main holds one zone file.
+make_origin() {
+  local bare="$1" body="$2" name="${3:-$ZONE_FILE}" w
+  w="$(mktemp -d "$T/work.XXXXXX")"
+  git init -q "$w"
+  printf '%s\n' "$body" > "$w/$name"
+  git -C "$w" add -A
+  git -C "$w" -c user.name=test -c user.email=test@example.invalid commit -q -m zone
+  git init -q --bare "$bare"
+  git -C "$w" push -q "$bare" HEAD:refs/heads/main
+  git --git-dir="$bare" symbolic-ref HEAD refs/heads/main
+  rm -rf "$w"
+}
+make_origin "$T/origin.git" "$GOOD"
+make_origin "$T/newer.git" "$NEWER"
+make_origin "$T/broken.git" "$BROKEN"
+make_origin "$T/other.git" "$GOOD" db.other.test
+
+step() { bash "$STEP" "$@"; }
+env_for() { printf 'CORE_ZONE_URL=%s\n' "$1" > "$CORE_ENV"; }
+reset() { rm -rf "$T/root"; : > "$T/calls"; }
+count() { grep -c "^$1" "$T/calls" || true; }
+
+# (1) The step is small, shellcheck-clean and rejects a bad or missing argument.
+[ -x "$STEP" ] || fail "05-zone is not executable"
+[ "$(wc -l < "$STEP")" -le 120 ] || fail "05-zone is over 120 lines"
+shellcheck "$STEP" || fail "shellcheck on 05-zone"
+if step bogus > /dev/null 2>&1; then fail "accepted a bogus argument"; fi
+if step > /dev/null 2>&1; then fail "accepted no argument"; fi
+
+# (2) First run: plan names the clone and the copy and changes nothing; apply clones, copies, owns the copy by bind and checks it.
+reset
+env_for "$T/origin.git"
+[ "$(step plan)" = "$(printf '%s\n' "would: clone $T/origin.git to $REPO" "would: copy $ZONE_FILE to $T/root/svr/core/data/zone" 'changes: 2')" ] \
+  || fail "plan on a fresh machine did not name the clone and the copy"
+[ ! -e "$REPO" ] && [ ! -e "$ZONE_DST" ] || fail "plan changed the state"
+[ "$(count named-checkzone)" -eq 0 ] || fail "plan ran the checker"
+[ "$(step apply)" = "$(printf '%s\n' "done: clone $T/origin.git to $REPO" "done: copy $ZONE_FILE to $T/root/svr/core/data/zone" 'changes: 2')" ] \
+  || fail "apply on a fresh machine did not print a clone and a copy with changes: 2"
+[ -d "$REPO/.git" ] || fail "apply did not clone"
+cmp -s "$REPO/$ZONE_FILE" "$ZONE_DST" || fail "apply did not copy the zone file"
+grep -Fxq "root git clone --depth 1 --quiet $T/origin.git $REPO" "$T/calls" || fail "clone did not go through CORE_SUDO as a shallow clone"
+grep -Fxq "named-checkzone core.andrusonline.com $ZONE_DST" "$T/calls" || fail "the copy was not checked against its \$ORIGIN name"
+grep -Fxq "root chown bind $ZONE_DST" "$T/calls" || fail "the copy was not handed to bind"
+
+# (3) A rerun ends changes: 0, and so does the plan after it; it copies and chowns nothing again.
+[ "$(step apply)" = "changes: 0" ] || fail "rerun apply did not end changes: 0"
+[ "$(step plan)" = "changes: 0" ] || fail "plan after rerun did not end changes: 0"
+[ "$(count named-checkzone)" -eq 1 ] || fail "rerun checked the zone again"
+[ "$(count 'root chown')" -eq 1 ] || fail "rerun chowned the copy again"
+
+# (4) A present clone is left alone: a new origin does not change it.
+env_for "$T/newer.git"
+[ "$(step apply)" = "changes: 0" ] || fail "apply with a present clone did not end changes: 0"
+cmp -s "$REPO/$ZONE_FILE" "$ZONE_DST" || fail "a present clone's copy changed"
+grep -q 'ns1 IN A 10.10.0.2' "$ZONE_DST" || fail "the copy is not the first fetch"
+
+# (5) A custom CORE_ZONE_FILE names the file in the origin and the copy.
+reset
+printf '%s\n' "CORE_ZONE_URL=$T/other.git" 'CORE_ZONE_FILE=db.other.test' > "$CORE_ENV"
+step apply > /dev/null || fail "apply with CORE_ZONE_FILE failed"
+[ -f "$T/root/svr/core/data/zone/db.other.test" ] || fail "CORE_ZONE_FILE did not name the copy"
+
+# (6) No origin and no copy: exit 1 with one line, and no clone folder.
+reset
+env_for "$T/none.git"
+if step apply > "$T/out" 2> "$T/err"; then fail "apply passed with no origin and no copy"; fi
+[ "$(wc -l < "$T/err")" -eq 1 ] || fail "unreachable origin did not print exactly one line"
+[ ! -e "$REPO" ] || fail "unreachable origin left a clone folder"
+! grep -q '^done:' "$T/out" || fail "unreachable origin printed done"
+[ "$(count 'root git clone')" -eq 1 ] || fail "unreachable origin did not try exactly one clone"
+
+# (7) A zone that fails named-checkzone is removed and the checker's line is the error.
+reset
+env_for "$T/broken.git"
+if step apply > "$T/out" 2> "$T/err"; then fail "apply passed a zone that named-checkzone rejected"; fi
+grep -Fq 'broken record' "$T/err" || fail "the checker's line did not come through"
+[ ! -e "$ZONE_DST" ] || fail "a zone that failed the check was left in place"
+! grep -q '^done: copy' "$T/out" || fail "a failed check printed done: copy"
+
+# (8) A missing CORE_ZONE_URL is refused before anything runs.
+reset
+printf '%s\n' 'CORE_ROLE=primary' > "$CORE_ENV"
+if step apply > /dev/null 2> "$T/err"; then fail "apply passed with CORE_ZONE_URL missing"; fi
+grep -Fq 'CORE_ZONE_URL' "$T/err" || fail "missing CORE_ZONE_URL did not name the key"
+[ ! -s "$T/calls" ] || fail "missing CORE_ZONE_URL still ran a command"
+
+# (9) A present clone without the named file: plan and apply exit 1 with one line and copy nothing.
+reset
+printf '%s\n' "CORE_ZONE_URL=$T/other.git" 'CORE_ZONE_FILE=db.other.test' > "$CORE_ENV"
+step apply > /dev/null || fail "apply did not clone db.other.test"
+printf '%s\n' "CORE_ZONE_URL=$T/other.git" > "$CORE_ENV"
+for mode in plan apply; do
+  if step "$mode" > "$T/out" 2> "$T/err"; then fail "$mode passed a clone without the named zone file"; fi
+  [ "$(wc -l < "$T/err")" -eq 1 ] || fail "$mode without the named zone file did not print exactly one line"
+  grep -Fq 'db.core.andrusonline.com' "$T/err" || fail "$mode did not name the missing file"
+  [ ! -s "$T/out" ] || fail "$mode printed output before failing"
+done
+[ ! -e "$ZONE_DST" ] || fail "a missing zone file was copied"
+
+# (10) CORE_SUDO with arguments (sudo -n) runs as its own words, through the root wrapper.
+reset
+env_for "$T/origin.git"
+(export CORE_SUDO="$T/bin/rootcmd -n"; step apply > /dev/null) || fail "apply with CORE_SUDO of two words failed"
+grep -Fxq "root -n git clone --depth 1 --quiet $T/origin.git $REPO" "$T/calls" || fail "CORE_SUDO's arguments were not split off the command"
+[ -f "$ZONE_DST" ] || fail "apply with CORE_SUDO of two words did not copy the zone"
+
+echo "ok: core-zone.test"
