@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# CORE-FR-07 (ST401): ufw lets in DNS and time from CORE_LAN and admin SSH from CORE_ADMIN, and nothing else.
+# Usage: 50-firewall plan|apply. Prints one would: or done: line per rule and ends "changes: n".
+# Reads CORE_LAN and CORE_ADMIN from CORE_ENV (default /etc/stacks/core.env), never sourced. It never enables ufw, sets its default or deletes a rule.
+# Root commands go through CORE_SUDO (default sudo, empty means none).
+set -euo pipefail
+
+case "${1:-}" in
+  plan | apply) mode="$1" ;;
+  *) echo "error: 50-firewall takes plan or apply" >&2; exit 1 ;;
+esac
+
+ENV_FILE="${CORE_ENV:-/etc/stacks/core.env}"
+SUDO="${CORE_SUDO-sudo}"
+root_run() { ${SUDO:+"$SUDO"} "$@"; }
+
+[ -r "$ENV_FILE" ] || { echo "error: $ENV_FILE is missing; the installer blocks until it exists" >&2; exit 1; }
+env_value() {
+  local line
+  line="$(grep -E "^$1=" "$ENV_FILE" | tail -n 1 || true)"
+  line="${line#"$1="}"
+  line="${line//[\"\'$'\r']/}"
+  line="${line#"${line%%[![:space:]]*}"}"
+  printf '%s\n' "${line%"${line##*[![:space:]]}"}"
+}
+lan="$(env_value CORE_LAN)"
+admin="$(env_value CORE_ADMIN)"
+[ -n "$lan" ] || { echo "error: CORE_LAN is not set in $ENV_FILE" >&2; exit 1; }
+[ -n "$admin" ] || { echo "error: CORE_ADMIN is not set in $ENV_FILE" >&2; exit 1; }
+
+status="$(root_run ufw status)"
+
+n=0
+# ensure <port/proto> <source>: a rule is in place when ufw status lists the port and protocol ALLOW from the source.
+ensure() {
+  local port="$1" src="$2"
+  if printf '%s\n' "$status" | awk -v p="$port" -v s="$src" '$1 == p && $2 == "ALLOW" && $3 == s { found = 1 } END { exit !found }'; then
+    return 0
+  fi
+  if [ "$mode" = plan ]; then
+    echo "would: allow $port from $src"
+  else
+    root_run ufw allow from "$src" to any port "${port%/*}" proto "${port#*/}" > /dev/null
+    echo "done: allow $port from $src"
+  fi
+  n=$((n + 1))
+}
+
+ensure 53/tcp "$lan"
+ensure 53/udp "$lan"
+ensure 123/udp "$lan"
+ensure 22/tcp "$admin"
+echo "changes: $n"
