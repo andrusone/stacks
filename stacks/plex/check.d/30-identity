@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# PLEX-FR-07 (ST410): Plex answers its identity endpoint on 127.0.0.1:32400. One "not ok:" line and exit 1 on failure; nothing and exit 0 otherwise.
+set -uo pipefail
+
+if ! curl -fsS http://127.0.0.1:32400/identity > /dev/null 2>&1; then
+  echo "not ok: http://127.0.0.1:32400/identity does not answer"
+  exit 1
+fi

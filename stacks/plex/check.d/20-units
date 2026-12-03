@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# PLEX-FR-07 (ST410): plexmediaserver is enabled and active, kometa.timer is enabled. One "not ok:" line per failure and exit 1; nothing and exit 0 otherwise.
+set -uo pipefail
+
+fails=0
+for unit in plexmediaserver.service kometa.timer; do
+  if ! systemctl is-enabled --quiet "$unit"; then
+    echo "not ok: $unit is not enabled"
+    fails=$((fails + 1))
+  fi
+done
+if ! systemctl is-active --quiet plexmediaserver.service; then
+  echo "not ok: plexmediaserver.service is not active"
+  fails=$((fails + 1))
+fi
+[ "$fails" -eq 0 ] || exit 1

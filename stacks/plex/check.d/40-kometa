@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# PLEX-FR-07 (ST410): the Kometa venv's python is executable and kometa.yml exists. One "not ok:" line per failure and exit 1; nothing and exit 0 otherwise.
+# PLEX_ROOT (default empty) is the prefix of /opt and /svr, so tests use a temp folder.
+set -uo pipefail
+
+root="${PLEX_ROOT-}"
+fails=0
+if [ ! -x "$root/opt/plex/kometa/current/venv/bin/python" ]; then
+  echo "not ok: /opt/plex/kometa/current/venv/bin/python is not executable"
+  fails=$((fails + 1))
+fi
+if [ ! -f "$root/svr/plex/config/kometa.yml" ]; then
+  echo "not ok: /svr/plex/config/kometa.yml is missing"
+  fails=$((fails + 1))
+fi
+[ "$fails" -eq 0 ] || exit 1
