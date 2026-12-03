@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# QBT-FR-14 (ST416): the qbt stack's install step 30-unit. Usage: 30-unit plan|apply
+# Writes qbittorrent-nox.service (behind the tunnel: Requires and After the Mullvad daemon, waits up to 120 s for wg0-mullvad) when it
+# differs, then daemon-reload; enables the unit when not enabled and starts it when not active. Prints one would: or done: line per
+# change and ends "changes: n". QBT_ROOT (default empty) is the folder the unit sits under, so tests use a temp folder. Root commands
+# go through QBT_SUDO (default sudo; several words allowed; empty means none). A failure prints one line and exits 1.
+set -euo pipefail
+
+case "${1:-}" in
+  plan | apply) mode="$1" ;;
+  *) echo "error: 30-unit takes plan or apply" >&2; exit 1 ;;
+esac
+
+fail() { echo "error: $*" >&2; exit 1; }
+
+root="${QBT_ROOT-}"
+unit="$root/etc/systemd/system/qbittorrent-nox.service"
+read -r -a sudo_words <<< "${QBT_SUDO-sudo}" || true
+root_run() { "${sudo_words[@]+"${sudo_words[@]}"}" "$@"; }
+# run ARGS: a root command that must work; its output is hidden and its failure is one line.
+run() { root_run "$@" > /dev/null 2>&1 || fail "could not run: $*"; }
+
+unit_text() {
+  cat << 'EOF'
+[Unit]
+Description=qBittorrent, behind the Mullvad tunnel
+Requires=mullvad-daemon.service
+After=network-online.target mullvad-daemon.service
+Wants=network-online.target
+RequiresMountsFor=/nas/plex/qbt
+
+[Service]
+User=qbt
+Group=qbt
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+ExecStartPre=/usr/bin/timeout 120 /bin/sh -c 'until ip link show wg0-mullvad > /dev/null 2>&1; do sleep 1; done'
+ExecStart=/usr/bin/qbittorrent-nox --profile=/svr/qbt --webui-port=8080
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+
+n=0
+# act TEXT CMD...: one change. Plan prints it as would:; apply runs CMD and prints it as done:.
+act() {
+  n=$((n + 1))
+  if [ "$mode" = plan ]; then echo "would: $1"; return 0; fi
+  run "${@:2}"
+  echo "done: $1"
+}
+
+# 1. The unit: written when it differs; daemon-reload follows a write, in the same change.
+if ! unit_text | cmp -s - "$unit" 2> /dev/null; then
+  n=$((n + 1))
+  if [ "$mode" = plan ]; then
+    echo "would: write $unit, daemon-reload"
+  else
+    run mkdir -p "$(dirname "$unit")"
+    unit_text | root_run tee "$unit" > /dev/null || fail "could not write $unit"
+    run systemctl daemon-reload
+    echo "done: write $unit, daemon-reload"
+  fi
+fi
+
+# 2. Enabled, then started when not active.
+if ! systemctl is-enabled --quiet qbittorrent-nox 2> /dev/null; then act "enable qbittorrent-nox" systemctl enable qbittorrent-nox; fi
+if ! systemctl is-active --quiet qbittorrent-nox 2> /dev/null; then act "start qbittorrent-nox" systemctl start qbittorrent-nox; fi
+
+echo "changes: $n"
