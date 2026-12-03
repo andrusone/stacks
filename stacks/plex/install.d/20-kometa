@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# PLEX-FR-03 (ST406): the plex stack's Kometa step. Usage: 20-kometa plan|apply
+# Fetches the pinned Kometa v2.4.8 tarball and refuses it unless its SHA-256 matches, then checks requirements.txt inside it,
+# then creates user kometa, unpacks to $PLEX_ROOT/opt/plex/kometa/v2.4.8/app, builds the venv, pip installs, points current at it, chowns it.
+# A venv/bin/python that already exists changes nothing. Settings: a process variable wins, then PLEX_ENV (default
+# /etc/stacks/plex.env, with quotes, spaces and CR stripped), then the pin. PLEX_SUDO may hold several words (unset means sudo,
+# empty means none). PLEX_ROOT (default empty) is the folder the paths sit under, so tests use a temp folder.
+# Prints one line per change and ends "changes: n". A failing step prints one line and exits 1.
+set -euo pipefail
+
+case "${1:-}" in
+  plan | apply) mode="$1" ;;
+  *) echo "error: 20-kometa takes plan or apply" >&2; exit 1 ;;
+esac
+
+PIN_URL="https://github.com/Kometa-Team/Kometa/archive/refs/tags/v2.4.8.tar.gz"
+PIN_SHA="ae5e4582ceca947285686df8e46889f8fcade5f393b1aa562013416db8dafc8b"
+PIN_REQ_SHA="24c66945b05ff19cc2ffe57be36b8bf4bbae660a27f4c62cec46e2f391728a63"
+
+env_file="${PLEX_ENV:-/etc/stacks/plex.env}"
+setting() { # NAME DEFAULT
+  local name="$1" value
+  if [ -n "${!name+x}" ]; then printf '%s' "${!name}"; return; fi
+  value="$(grep -h "^$name=" "$env_file" 2> /dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r' \
+    | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/" || true)"
+  printf '%s' "${value:-$2}"
+}
+url="$(setting PLEX_KOMETA_URL "$PIN_URL")"
+sha="$(setting PLEX_KOMETA_SHA256 "$PIN_SHA")"
+req_sha="$(setting PLEX_KOMETA_REQ_SHA256 "$PIN_REQ_SHA")"
+
+root="${PLEX_ROOT-}"
+read -r -a sudo_cmd <<< "${PLEX_SUDO-sudo}" || true
+root_run() { "${sudo_cmd[@]+"${sudo_cmd[@]}"}" "$@"; }
+base="$root/opt/plex/kometa"
+vdir="$base/v2.4.8"
+
+stage=""
+trap '[ -z "$stage" ] || rm -rf "$stage"' EXIT
+fail() { echo "error: $*" >&2; exit 1; }
+# quiet TEXT CMD...: runs CMD with its output held; on failure prints one line and exits 1.
+quiet() { local text="$1"; shift; if ! "$@" > /dev/null 2>&1; then fail "$text"; fi; }
+sum_of() { sha256sum "$1" | cut -d' ' -f1; }
+
+# A venv that exists means the step is done: nothing is fetched, nothing changes.
+if [ -x "$vdir/venv/bin/python" ]; then echo "changes: 0"; exit 0; fi
+
+# Verify before any system change: a wrong tarball or requirements.txt installs nothing.
+if [ "$mode" = apply ]; then
+  stage="$(mktemp -d)"
+  quiet "could not download $url" curl -fsSL -o "$stage/kometa.tar.gz" "$url"
+  [ "$(sum_of "$stage/kometa.tar.gz")" = "$sha" ] || fail "Kometa tarball SHA-256 is not the pinned one; nothing installed"
+  mkdir "$stage/app"
+  quiet "could not unpack the Kometa tarball" tar -xzf "$stage/kometa.tar.gz" -C "$stage/app" --strip-components=1
+  req="$stage/app/requirements.txt"
+  [ -f "$req" ] && [ "$(sum_of "$req")" = "$req_sha" ] || fail "requirements.txt is missing or not the pinned SHA-256; nothing installed"
+fi
+
+changes=0
+if ! getent passwd kometa > /dev/null 2>&1; then
+  changes=$((changes + 1))
+  if [ "$mode" = plan ]; then
+    echo "would: create user kometa"
+  else
+    quiet "could not create user kometa" root_run useradd --system --no-create-home --home-dir "$base" --shell /usr/sbin/nologin kometa
+    echo "done: create user kometa"
+  fi
+fi
+
+changes=$((changes + 1))
+if [ "$mode" = plan ]; then
+  echo "would: install Kometa v2.4.8 at $vdir (app, venv, pip, current, owner kometa)"
+else
+  quiet "could not clear $vdir" root_run rm -rf "$vdir/app" "$vdir/venv"
+  quiet "could not create $vdir" root_run mkdir -p "$vdir"
+  quiet "could not move the app into $vdir" root_run mv "$stage/app" "$vdir/app"
+  quiet "could not build the venv in $vdir" root_run python3 -m venv "$vdir/venv"
+  quiet "pip install -r requirements.txt failed" root_run "$vdir/venv/bin/pip" install -r "$vdir/app/requirements.txt"
+  quiet "could not point current at v2.4.8" root_run ln -sfn v2.4.8 "$base/current"
+  quiet "could not set the owner of $base to kometa" root_run chown -R kometa:kometa "$base"
+  echo "done: install Kometa v2.4.8 at $vdir, point current at it, owner kometa"
+fi
+echo "changes: $changes"
