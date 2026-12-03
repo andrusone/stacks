@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# PLEX-FR-01 (ST404): the plex stack's install step. Usage: install plan|apply
+# Runs each executable in install.d/ in name order with the same argument, prints its lines
+# and ends "changes: n" with the sum. A failing file stops it with a non-zero exit.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+
+case "${1:-}" in
+  plan | apply) ;;
+  *) echo "error: install takes plan or apply" >&2; exit 1 ;;
+esac
+
+total=0
+shopt -s nullglob
+for step in "$HERE"/install.d/*; do
+  [ -f "$step" ] && [ -x "$step" ] || continue
+  if ! out="$("$step" "$1" 2>&1)"; then
+    printf '%s\n' "$out"
+    echo "error: $(basename "$step") failed" >&2
+    exit 1
+  fi
+  printf '%s\n' "$out" | grep -v '^changes: ' || true
+  n="$(printf '%s\n' "$out" | sed -n 's/^changes: \([0-9]*\)$/\1/p' | tail -n 1)"
+  total=$((total + ${n:-0}))
+done
+echo "changes: $total"
