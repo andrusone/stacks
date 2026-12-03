@@ -19,7 +19,9 @@ env_value() {
   local line
   line="$(grep -E "^$1=" "$ENV_FILE" | tail -n 1 || true)"
   line="${line#"$1="}"
-  printf '%s\n' "${line//\"/}"
+  line="${line//[\"\'$'\r']/}"
+  line="${line#"${line%%[![:space:]]*}"}"
+  printf '%s\n' "${line%"${line##*[![:space:]]}"}"
 }
 lan="$(env_value CORE_LAN)"
 admin="$(env_value CORE_ADMIN)"

@@ -93,6 +93,14 @@ reset
 printf '%s\n' '53/tcp ALLOW 10.20.0.0/16' '53/udp ALLOW 10.10.0.0/16' '123/udp ALLOW 10.10.0.0/16' '22/tcp ALLOW 10.10.1.5' > "$T/rules"
 [ "$(step plan)" = "$(printf '%s\n' 'would: allow 53/tcp from 10.10.0.0/16' 'changes: 1')" ] || fail "a 53/tcp rule from another source counted as in place"
 
+# (5b) A single-quoted, padded or CRLF value is read as the plain value, so a rerun adds nothing.
+reset
+printf '%s\n' '53/tcp ALLOW 10.10.0.0/16' '53/udp ALLOW 10.10.0.0/16' '123/udp ALLOW 10.10.0.0/16' '22/tcp ALLOW 10.10.1.5' > "$T/rules"
+printf '%s\n' 'CORE_LAN="10.10.0.0/16"  ' "CORE_ADMIN='10.10.1.5'  "$'\r' > "$T/quoted.env"
+[ "$(CORE_ENV="$T/quoted.env" step plan)" = "changes: 0" ] || fail "quoted or padded values did not read as plain values on plan"
+[ "$(CORE_ENV="$T/quoted.env" step apply)" = "changes: 0" ] || fail "quoted or padded values added a rule on rerun"
+[ "$(allow_calls)" -eq 0 ] || fail "quoted or padded values still ran ufw allow"
+
 # (6) Only ufw status and ufw allow run: never enable, default, delete, disable or reset.
 ! grep -Eq '^(root )?ufw (enable|default|delete|disable|reset)' "$T/calls" || fail "step changed ufw's state beyond allow"
 
