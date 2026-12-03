@@ -42,6 +42,7 @@ class CliBase(Base):
                 os.path.dirname(__file__),
                 "..",
                 "..",
+                "..",
                 "os",
                 "common",
                 "backup",
@@ -51,6 +52,7 @@ class CliBase(Base):
         self.receipt_helper = os.path.abspath(
             os.path.join(
                 os.path.dirname(__file__),
+                "..",
                 "..",
                 "..",
                 "os",

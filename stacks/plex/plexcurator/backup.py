@@ -370,6 +370,7 @@ def _receipt_helper_path():
         os.path.dirname(__file__),
         "..",
         "..",
+        "..",
         "os",
         "common",
         "backup",
@@ -462,6 +463,7 @@ def _encryption_helper_path():
         return configured
     source_tree_helper = os.path.join(
         os.path.dirname(__file__),
+        "..",
         "..",
         "..",
         "os",
