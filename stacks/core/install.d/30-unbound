@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# CORE-FR-04 (ST399): Unbound answers the LAN on the node address and forwards the core zone to BIND on 127.0.0.1:5353.
+# Usage: 30-unbound plan|apply. Prints one would: or done: line per change and ends "changes: n".
+# Reads CORE_LAN, CORE_ADDR (optional) and CORE_ZONE_FILE (default db.core.andrusonline.com) from CORE_ENV (default /etc/stacks/core.env), never sourced.
+# The node address is CORE_ADDR, else the source address of the route to 1.1.1.1. CORE_ROOT (default empty) is the prefix of /etc/unbound and /svr/core/data.
+# The config is checked with unbound-checkconf before it is written, so a bad config is never left on disk.
+# Root commands go through CORE_SUDO (default sudo, empty means none).
+set -euo pipefail
+
+case "${1:-}" in
+  plan | apply) mode="$1" ;;
+  *) echo "error: 30-unbound takes plan or apply" >&2; exit 1 ;;
+esac
+
+ENV_FILE="${CORE_ENV:-/etc/stacks/core.env}"
+SUDO="${CORE_SUDO-sudo}"
+root_run() { ${SUDO:+"$SUDO"} "$@"; }
+
+[ -r "$ENV_FILE" ] || { echo "error: $ENV_FILE is missing; the installer blocks until it exists" >&2; exit 1; }
+env_value() {
+  local line
+  line="$(grep -E "^$1=" "$ENV_FILE" | tail -n 1 || true)"
+  line="${line#"$1="}"
+  printf '%s\n' "${line//\"/}"
+}
+lan="$(env_value CORE_LAN)"
+addr="$(env_value CORE_ADDR)"
+file="$(env_value CORE_ZONE_FILE)"
+file="${file:-db.core.andrusonline.com}"
+
+cidr='^([0-9]{1,3}\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$'
+ipv4='^([0-9]{1,3}\.){3}[0-9]{1,3}$'
+[[ "$lan" =~ $cidr ]] || { echo "error: CORE_LAN must be an IPv4 CIDR such as 10.10.0.0/16, in $ENV_FILE" >&2; exit 1; }
+if [ -z "$addr" ]; then
+  addr="$(ip -4 route get 1.1.1.1 2> /dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit } }' || true)"
+fi
+[[ "$addr" =~ $ipv4 ]] || { echo "error: no node address: set CORE_ADDR in $ENV_FILE" >&2; exit 1; }
+
+root="${CORE_ROOT:-}"
+zone_path="/svr/core/data/zone/$file"
+[ -r "$root$zone_path" ] || { echo "error: no zone file at $zone_path; the 05-zone step copies it" >&2; exit 1; }
+# shellcheck disable=SC2016
+origin="$(awk '$1 == "$ORIGIN" { print $2; exit }' "$root$zone_path")"
+[ -n "$origin" ] || { echo "error: $zone_path has no \$ORIGIN line" >&2; exit 1; }
+zone="${origin%.}"
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+cat > "$tmp/core.conf" <<EOF
+server:
+	interface: 127.0.0.1
+	interface: $addr
+	port: 53
+	access-control: $lan allow
+	access-control: 127.0.0.0/8 allow
+	access-control: 0.0.0.0/0 refuse
+	auto-trust-anchor-file: "/var/lib/unbound/root.key"
+	private-domain: "$zone"
+
+stub-zone:
+	name: "$zone"
+	stub-addr: 127.0.0.1@5353
+EOF
+unbound-checkconf "$tmp/core.conf" > /dev/null || exit 1
+
+dst="$root/etc/unbound/unbound.conf.d/core.conf"
+n=0
+if ! cmp -s "$tmp/core.conf" "$dst" 2> /dev/null; then
+  if [ "$mode" = plan ]; then
+    echo "would: write /etc/unbound/unbound.conf.d/core.conf"
+    echo "would: restart unbound"
+  else
+    root_run mkdir -p "$(dirname "$dst")"
+    root_run cp "$tmp/core.conf" "$dst"
+    echo "done: write /etc/unbound/unbound.conf.d/core.conf"
+    root_run systemctl enable unbound
+    root_run systemctl restart unbound
+    echo "done: restart unbound"
+  fi
+  n=2
+fi
+echo "changes: $n"
