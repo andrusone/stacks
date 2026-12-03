@@ -28,6 +28,7 @@ STUB
 cat > "$T/bin/rootcmd" <<'STUB'
 #!/usr/bin/env bash
 echo "root $*" >> "$STUB_DIR/calls"
+[ "${1:-}" = -n ] && shift
 exec "$@"
 STUB
 cat > "$T/bin/chown" <<'STUB'
@@ -131,5 +132,25 @@ printf '%s\n' 'CORE_ROLE=primary' > "$CORE_ENV"
 if step apply > /dev/null 2> "$T/err"; then fail "apply passed with CORE_ZONE_URL missing"; fi
 grep -Fq 'CORE_ZONE_URL' "$T/err" || fail "missing CORE_ZONE_URL did not name the key"
 [ ! -s "$T/calls" ] || fail "missing CORE_ZONE_URL still ran a command"
+
+# (9) A present clone without the named file: plan and apply exit 1 with one line and copy nothing.
+reset
+printf '%s\n' "CORE_ZONE_URL=$T/other.git" 'CORE_ZONE_FILE=db.other.test' > "$CORE_ENV"
+step apply > /dev/null || fail "apply did not clone db.other.test"
+printf '%s\n' "CORE_ZONE_URL=$T/other.git" > "$CORE_ENV"
+for mode in plan apply; do
+  if step "$mode" > "$T/out" 2> "$T/err"; then fail "$mode passed a clone without the named zone file"; fi
+  [ "$(wc -l < "$T/err")" -eq 1 ] || fail "$mode without the named zone file did not print exactly one line"
+  grep -Fq 'db.core.andrusonline.com' "$T/err" || fail "$mode did not name the missing file"
+  [ ! -s "$T/out" ] || fail "$mode printed output before failing"
+done
+[ ! -e "$ZONE_DST" ] || fail "a missing zone file was copied"
+
+# (10) CORE_SUDO with arguments (sudo -n) runs as its own words, through the root wrapper.
+reset
+env_for "$T/origin.git"
+(export CORE_SUDO="$T/bin/rootcmd -n"; step apply > /dev/null) || fail "apply with CORE_SUDO of two words failed"
+grep -Fxq "root -n git clone --depth 1 --quiet $T/origin.git $REPO" "$T/calls" || fail "CORE_SUDO's arguments were not split off the command"
+[ -f "$ZONE_DST" ] || fail "apply with CORE_SUDO of two words did not copy the zone"
 
 echo "ok: core-zone.test"

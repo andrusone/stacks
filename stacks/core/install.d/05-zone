@@ -12,8 +12,8 @@ case "${1:-}" in
 esac
 
 ENV_FILE="${CORE_ENV:-/etc/stacks/core.env}"
-SUDO="${CORE_SUDO-sudo}"
-root_run() { ${SUDO:+"$SUDO"} "$@"; }
+read -ra SUDO_CMD <<< "${CORE_SUDO-sudo}"
+root_run() { "${SUDO_CMD[@]}" "$@"; }
 
 [ -r "$ENV_FILE" ] || { echo "error: $ENV_FILE is missing; the installer blocks until it exists" >&2; exit 1; }
 env_value() {
@@ -45,6 +45,12 @@ if [ ! -e "$repo" ]; then
     echo "error: cannot clone $url and there is no zone copy at $dst" >&2
     exit 1
   fi
+fi
+
+# A clone that lacks the named zone file cannot be copied: say so, rather than pass silently.
+if [ -e "$repo" ] && [ ! -e "$src" ]; then
+  echo "error: $file is not in the clone at $repo; check CORE_ZONE_FILE" >&2
+  exit 1
 fi
 
 # The copy follows the clone. In plan the clone is not made yet, so the copy is planned too.
