@@ -4,7 +4,7 @@ set -uo pipefail
 SCRIPT_VERSION="1.0.5"
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-DRIFT_LIB="$SCRIPT_DIR/../os/common/drift/drift-log.sh"
+DRIFT_LIB="$SCRIPT_DIR/../../os/common/drift/drift-log.sh"
 if [[ ! -r "$DRIFT_LIB" ]]; then
   echo "check-plex.sh: missing drift library: $DRIFT_LIB" >&2
   exit 1
