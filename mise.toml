@@ -65,7 +65,7 @@ run = "docker compose --env-file compose/plex/.env.example -f compose/plex/docke
 
 [tasks.plex-prove]
 description = "Prove the moved plexcurator unit tests (ST206, PLEX-FR-01 MVP 1): the unchanged tests in stacks/plex/ with python3 unittest. No network; writes no bytecode"
-run = 'cd stacks/plex &&if out=$(PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -t . 2>&1); then echo "ok plex-prove $(printf "%s\n" "$out" | sed -n "s/^Ran \([0-9]*\) tests.*/\1/p") tests"; else printf "%s\n" "$out"; exit 1; fi'
+run = 'cd stacks/plex && if out=$(PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -t . 2>&1); then echo "ok plex-prove $(printf "%s\n" "$out" | sed -n "s/^Ran \([0-9]*\) tests.*/\1/p") tests"; else printf "%s\n" "$out"; exit 1; fi'
 
 [tasks.qbt-prove]
 description = "Prove the Mullvad relay rollover (ST182, QBT-FR-02 MVP 1): the unchanged qbt/ops/mullvad-health.sh under mullvad and curl stubs in a temp folder it removes. No network"
