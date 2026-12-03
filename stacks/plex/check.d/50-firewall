@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# PLEX-FR-07 (ST410): ufw is active and allows 32400/tcp from 10.10.0.0/16. One "not ok:" line and exit 1 on failure; nothing and exit 0 otherwise.
+# PLEX_SUDO (default sudo, several words allowed, empty means none) runs ufw, which needs root.
+set -uo pipefail
+
+read -r -a sudo_cmd <<< "${PLEX_SUDO-sudo}"
+out="$(${sudo_cmd[@]+"${sudo_cmd[@]}"} ufw status 2>&1 || true)"
+if ! printf '%s\n' "$out" | grep -Fxq 'Status: active'; then
+  echo "not ok: ufw is not active"
+  exit 1
+fi
+if ! printf '%s\n' "$out" | grep -Eq '^32400/tcp[[:space:]]+ALLOW([[:space:]]+IN)?[[:space:]]+10\.10\.0\.0/16([[:space:]]|$)'; then
+  echo "not ok: ufw does not allow 32400/tcp from 10.10.0.0/16"
+  exit 1
+fi

@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# PLEX-FR-07 (ST410): the Plex data folder is on the local disk, not under /nas. One "not ok:" line and exit 1 on failure; nothing and exit 0 otherwise.
+# PLEX_ROOT (default empty) is the prefix of /svr, so tests use a temp folder.
+set -uo pipefail
+
+target="$(findmnt -no TARGET -T "${PLEX_ROOT-}/svr/plex/data" 2> /dev/null || true)"
+if [ -z "$target" ]; then
+  echo "not ok: findmnt cannot find the mount of /svr/plex/data"
+  exit 1
+fi
+case "$target" in
+  /nas | /nas/*)
+    echo "not ok: /svr/plex/data is under /nas (mounted at $target)"
+    exit 1
+    ;;
+esac
