@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# QBT-FR-16 (ST418): the qbt check step 40-settings: auto-connect and lockdown mode are on, and qBittorrent is bound to wg0-mullvad. One line per failure; exits 1.
+bad=0
+root="${QBT_ROOT-}"
+read -r -a sudo_words <<< "${QBT_SUDO-sudo}" || true
+root_run() { "${sudo_words[@]+"${sudo_words[@]}"}" "$@"; }
+setting() { # NAME: mullvad NAME get ends in on (the last word of its answer)
+  local cur
+  cur="$(root_run mullvad "$1" get 2> /dev/null | awk '{ v = $NF } END { print v }' || true)"
+  if [ "$cur" != on ]; then echo "mullvad $1 is not on"; bad=1; fi
+}
+setting auto-connect
+setting lockdown-mode
+grep -Fxq 'Session\Interface=wg0-mullvad' "$root/svr/qbt/qBittorrent/config/qBittorrent.conf" 2> /dev/null \
+  || { echo "qBittorrent.conf does not bind wg0-mullvad"; bad=1; }
+exit "$bad"

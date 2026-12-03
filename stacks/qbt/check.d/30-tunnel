@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# QBT-FR-16 (ST418): the qbt check step 30-tunnel: the wg0-mullvad interface exists and mullvad status begins Connected. One line per failure; exits 1.
+bad=0
+read -r -a sudo_words <<< "${QBT_SUDO-sudo}" || true
+root_run() { "${sudo_words[@]+"${sudo_words[@]}"}" "$@"; }
+ip link show wg0-mullvad > /dev/null 2>&1 || { echo "the interface wg0-mullvad is missing"; bad=1; }
+first="$(root_run mullvad status 2> /dev/null | head -n 1 || true)"
+case "$first" in Connected*) ;; *) echo "mullvad status does not begin Connected"; bad=1 ;; esac
+exit "$bad"

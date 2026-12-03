@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# QBT-FR-16 (ST418): the qbt check step 20-units: the daemon and qBittorrent are enabled and active, the relay timer is enabled. One line per failure; exits 1.
+bad=0
+need() { # STATE UNIT: systemctl is-STATE UNIT succeeds (STATE is enabled or active)
+  if ! systemctl "is-$1" --quiet "$2" 2> /dev/null; then echo "$2 is not $1"; bad=1; fi
+}
+need enabled mullvad-daemon
+need active mullvad-daemon
+need enabled qbittorrent-nox
+need active qbittorrent-nox
+need enabled mullvad-health.timer
+exit "$bad"
