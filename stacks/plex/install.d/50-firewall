@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# PLEX-FR-06 (ST409): the plex stack's install step 50-firewall. Usage: 50-firewall plan|apply
+# Allows 22/tcp from PLEX_ADMIN (default 10.10.0.0/16) and 32400/tcp from 10.10.0.0/16 when missing, in that order; sets
+# ufw default deny incoming unless the verbose status says so; enables ufw when it is inactive. Prints one would: or done:
+# line per change and ends "changes: n". PLEX_ADMIN is read from PLEX_ENV (default /etc/stacks/plex.env), never sourced.
+# It never deletes a rule or resets ufw. Root commands go through PLEX_SUDO (default sudo; several words allowed; empty means
+# none). A failure prints one line and exits 1.
+set -euo pipefail
+
+case "${1:-}" in
+  plan | apply) mode="$1" ;;
+  *) echo "error: 50-firewall takes plan or apply" >&2; exit 1 ;;
+esac
+
+fail() { echo "error: $*" >&2; exit 1; }
+
+ENV_FILE="${PLEX_ENV:-/etc/stacks/plex.env}"
+read -r -a sudo_words <<< "${PLEX_SUDO-sudo}" || true
+root_run() { "${sudo_words[@]+"${sudo_words[@]}"}" "$@"; }
+# run ARGS: a root command that must work; its output is hidden and its failure is one line.
+run() { root_run "$@" > /dev/null 2>&1 || fail "could not run: $*"; }
+
+# env_value NAME: the last NAME= line of the env file, with a trailing CR, surrounding spaces and one pair of quotes removed.
+env_value() {
+  grep -E "^$1=" "$ENV_FILE" 2> /dev/null | tail -n 1 | cut -d= -f2- | sed \
+    -e 's/\r$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
+    -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/" -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' || true
+}
+admin="$(env_value PLEX_ADMIN)"
+admin="${admin:-10.10.0.0/16}"
+octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+cidr="^($octet\.){3}$octet/(3[0-2]|[12]?[0-9])$"
+[[ "$admin" =~ $cidr ]] || fail "PLEX_ADMIN in $ENV_FILE is not an IPv4 CIDR (e.g. 192.0.2.0/24)"
+
+if ! status="$(root_run ufw status verbose 2> /dev/null)"; then fail "could not read ufw status"; fi
+
+n=0
+# act TEXT CMD...: one change. Plan prints it as would:; apply runs CMD and prints it as done:.
+act() {
+  n=$((n + 1))
+  if [ "$mode" = plan ]; then echo "would: $1"; return 0; fi
+  run "${@:2}"
+  echo "done: $1"
+}
+# allow PORT SRC: a rule is in place when the status lists PORT ALLOW from SRC (with or without IN).
+allow() {
+  if awk -v p="$1" -v s="$2" '$1 == p && $2 == "ALLOW" && ($3 == s || ($3 == "IN" && $4 == s)) { found = 1 } END { exit !found }' <<< "$status"; then
+    return 0
+  fi
+  act "allow $1 from $2" ufw allow from "$2" to any port "${1%/*}" proto "${1#*/}"
+}
+
+allow 22/tcp "$admin"
+allow 32400/tcp 10.10.0.0/16
+if ! grep -Fq 'deny (incoming)' <<< "$status"; then act "set ufw default deny incoming" ufw default deny incoming; fi
+if grep -Fxq 'Status: inactive' <<< "$status"; then act "enable ufw" ufw --force enable; fi
+echo "changes: $n"
