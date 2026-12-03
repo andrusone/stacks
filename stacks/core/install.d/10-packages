@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# CORE-FR-02 (ST397): installs bind9, bind9-utils, unbound and chrony with apt when any is missing. Never touches systemd-resolved.
+# Usage: 10-packages plan|apply. Prints one would: or done: line per missing package and ends "changes: n".
+# Root commands go through CORE_SUDO (default sudo, empty means none).
+set -euo pipefail
+
+case "${1:-}" in
+  plan | apply) mode="$1" ;;
+  *) echo "error: 10-packages takes plan or apply" >&2; exit 1 ;;
+esac
+
+SUDO="${CORE_SUDO-sudo}"
+root_run() { ${SUDO:+"$SUDO"} "$@"; }
+packages="bind9 bind9-utils unbound chrony"
+
+# A package is installed when dpkg reports its status as installed. An unknown package makes dpkg-query fail: that counts as missing.
+installed() {
+  [ "$(dpkg-query -W -f "\${Status}" "$1" 2> /dev/null || true)" = "install ok installed" ]
+}
+
+missing=()
+for pkg in $packages; do
+  if ! installed "$pkg"; then missing+=("$pkg"); fi
+done
+
+n=${#missing[@]}
+if [ "$n" -gt 0 ]; then
+  if [ "$mode" = plan ]; then
+    for pkg in "${missing[@]}"; do echo "would: install $pkg"; done
+  else
+    # One apt-get for all the missing packages, non-interactive so no debconf prompt can hang the run.
+    root_run env DEBIAN_FRONTEND=noninteractive apt-get install -y "${missing[@]}" > /dev/null
+    for pkg in "${missing[@]}"; do echo "done: install $pkg"; done
+  fi
+fi
+echo "changes: $n"
