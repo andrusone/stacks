@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# QBT-FR-13 (ST415): the qbt stack's install step 20-qbittorrent. Usage: 20-qbittorrent plan|apply
+# Installs qbittorrent-nox at the pin, adds qbt to the group nas (a missing nas group is one line), and writes
+# qBittorrent.conf and categories.json under /svr/qbt/qBittorrent/config when each is absent. An existing file is never
+# touched. No password or hash is written. Prints one would: or done: line per change and ends "changes: n".
+# QBT_WEBUI_WHITELIST is read from QBT_ENV (default /etc/stacks/qbt.env; quotes, spaces and a trailing CR stripped; never
+# sourced), default 10.10.0.0/16. QBT_ROOT (default empty) is the folder the files sit under, so tests use a temp folder.
+# Root commands go through QBT_SUDO (default sudo; several words allowed; empty means none). A failure prints one line and exits 1.
+set -euo pipefail
+
+case "${1:-}" in
+  plan | apply) mode="$1" ;;
+  *) echo "error: 20-qbittorrent takes plan or apply" >&2; exit 1 ;;
+esac
+
+fail() { echo "error: $*" >&2; exit 1; }
+
+PIN_VERSION="5.1.4-dmo1"
+ENV_FILE="${QBT_ENV:-/etc/stacks/qbt.env}"
+root="${QBT_ROOT-}"
+cfg_dir="$root/svr/qbt/qBittorrent/config"
+logs_dir="$root/svr/qbt/logs"
+conf="$cfg_dir/qBittorrent.conf"
+cats="$cfg_dir/categories.json"
+read -r -a sudo_words <<< "${QBT_SUDO-sudo}" || true
+root_run() { "${sudo_words[@]+"${sudo_words[@]}"}" "$@"; }
+# run ARGS: a root command that must work; its output is hidden and its failure is one line.
+run() { root_run "$@" > /dev/null 2>&1 || fail "could not run: $*"; }
+
+# env_value NAME: the last NAME= line of the env file, with a trailing CR, surrounding spaces and one pair of quotes removed.
+env_value() {
+  grep -E "^$1=" "$ENV_FILE" 2> /dev/null | tail -n 1 | cut -d= -f2- | sed \
+    -e 's/\r$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
+    -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/" -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' || true
+}
+whitelist="$(env_value QBT_WEBUI_WHITELIST)"
+whitelist="${whitelist:-10.10.0.0/16}"
+
+n=0
+# act TEXT CMD...: one change. Plan prints it as would:; apply runs CMD and prints it as done:.
+act() {
+  n=$((n + 1))
+  if [ "$mode" = plan ]; then echo "would: $1"; return 0; fi
+  run "${@:2}"
+  echo "done: $1"
+}
+
+# put PATH TEXT: when PATH is absent, write TEXT to it (owner qbt, mode 0640), its folders made first. Never overwrites.
+put() {
+  if [ -e "$1" ]; then return 0; fi
+  n=$((n + 1))
+  if [ "$mode" = plan ]; then echo "would: write $1 (owner qbt, mode 0640)"; return 0; fi
+  run mkdir -p "$cfg_dir" "$logs_dir"
+  run chown qbt:qbt "$cfg_dir" "$logs_dir"
+  printf '%s\n' "$2" | root_run tee "$1" > /dev/null || fail "could not write $1"
+  run chown qbt:qbt "$1"
+  run chmod 0640 "$1"
+  echo "done: write $1 (owner qbt, mode 0640)"
+}
+
+# 1. The package at the pin, whatever version is there now.
+installed="$(dpkg-query -W -f='${Version}' qbittorrent-nox 2> /dev/null || true)"
+if [ "$installed" != "$PIN_VERSION" ]; then act "install qbittorrent-nox $PIN_VERSION" apt-get install -y "qbittorrent-nox=$PIN_VERSION"; fi
+
+# 2. The group: qbt is added to nas when it is not a member; a missing nas group stops here with one line.
+if [[ " $(id -nG qbt 2> /dev/null || true) " != *" nas "* ]]; then
+  getent group nas > /dev/null 2>&1 || fail "the group nas is missing"
+  act "add qbt to group nas" usermod -aG nas qbt
+fi
+
+# 3. The settings file: bound to wg0-mullvad, the paths, the WebUI on 8080 for the LAN only, no password.
+conf_text="$(cat << EOF
+[BitTorrent]
+Session\Interface=wg0-mullvad
+Session\InterfaceName=wg0-mullvad
+Session\DefaultSavePath=/nas/plex/qbt/save
+Session\TempPath=/nas/plex/qbt/incomplete
+Session\TempPathEnabled=true
+
+[Preferences]
+WebUI\Port=8080
+WebUI\Address=*
+WebUI\LocalHostAuth=false
+WebUI\AuthSubnetWhitelistEnabled=true
+WebUI\AuthSubnetWhitelist=$whitelist
+FileLogger\Path=/svr/qbt/logs
+FileLogger\Enabled=true
+EOF
+)"
+put "$conf" "$conf_text"
+
+# 4. The categories: tv-sonarr saves to the Plex share, radarr has no save path of its own.
+put "$cats" '{"tv-sonarr": {"save_path": "/nas/plex/qbt/sonarr"}, "radarr": {"save_path": ""}}'
+
+echo "changes: $n"
