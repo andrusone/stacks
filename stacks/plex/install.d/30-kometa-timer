@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# PLEX-FR-04 (ST407): the plex stack's Kometa config and daily timer. Usage: 30-kometa-timer plan|apply
+# Writes $PLEX_ROOT/svr/plex/config/kometa.yml only when absent (0640, root:kometa); writes the two units when they differ;
+# daemon-reload after a unit change; creates the state folder (owner kometa); enables the timer. Settings: a process variable,
+# else PLEX_ENV (default /etc/stacks/plex.env, quotes, spaces and CR stripped). PLEX_SUDO may hold several words (empty means
+# none); PLEX_ROOT (default empty) is the folder the paths sit under, so tests use a temp folder. Ends "changes: n"; a failure exits 1.
+set -euo pipefail
+
+case "${1:-}" in
+  plan | apply) mode="$1" ;;
+  *) echo "error: 30-kometa-timer takes plan or apply" >&2; exit 1 ;;
+esac
+
+env_file="${PLEX_ENV:-/etc/stacks/plex.env}"
+setting() { # NAME: a process variable, else the last NAME= line in the env file, else empty
+  local name="$1" value
+  if [ -n "${!name+x}" ]; then printf '%s' "${!name}"; return; fi
+  value="$(grep -h "^$name=" "$env_file" 2> /dev/null | tail -n 1 | cut -d= -f2- | tr -d '\r' \
+    | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/" || true)"
+  printf '%s' "$value"
+}
+tmdb="$(setting TMDB_API_KEY)"
+mdblist="$(setting MDBLIST_API_KEY)"
+radarr_url="$(setting RADARR_URL)"
+radarr_key="$(setting RADARR_API_KEY)"
+for value in "$tmdb" "$mdblist" "$radarr_url" "$radarr_key"; do
+  [[ "$value" != *$'\n'* ]] || { echo "error: a Kometa setting contains a newline; nothing changed" >&2; exit 1; }
+done
+
+root="${PLEX_ROOT-}"
+read -r -a sudo_cmd <<< "${PLEX_SUDO-sudo}" || true
+root_run() { "${sudo_cmd[@]+"${sudo_cmd[@]}"}" "$@"; }
+cfg="$root/svr/plex/config/kometa.yml"
+unit_dir="$root/etc/systemd/system"
+state="$root/svr/plex/data/kometa-state"
+
+yaml() { local v="${1//\\/\\\\}"; printf '"%s"' "${v//\"/\\\"}"; } # a double-quoted YAML string
+config() {
+  cat << EOF
+plex:
+  url: "http://127.0.0.1:32400"
+  token: "REPLACE_AFTER_CLAIM"
+tmdb:
+  apikey: $(yaml "$tmdb")
+mdblist:
+  apikey: $(yaml "$mdblist")
+radarr:
+  url: $(yaml "$radarr_url")
+  token: $(yaml "$radarr_key")
+libraries: {}
+EOF
+}
+service() {
+  cat << 'EOF'
+[Unit]
+Description=Kometa: Plex collections and metadata, once a day
+[Service]
+Type=oneshot
+User=kometa
+ExecStart=/opt/plex/kometa/current/venv/bin/python /opt/plex/kometa/current/app/kometa.py --config /svr/plex/config/kometa.yml --read-only-config --run
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/svr/plex/logs /svr/plex/data/kometa-state
+EOF
+}
+timer() {
+  cat << 'EOF'
+[Unit]
+Description=Run Kometa daily
+[Timer]
+OnCalendar=*-*-* 06:00:00 UTC
+RandomizedDelaySec=5min
+Persistent=true
+[Install]
+WantedBy=timers.target
+EOF
+}
+
+# act TEXT CMD...: one change. Plan prints it as "would"; apply runs CMD and prints it as "done".
+changes=0; act() {
+  changes=$((changes + 1))
+  if [ "$mode" = plan ]; then echo "would: $1"; return; fi
+  "${@:2}" > /dev/null
+  echo "done: $1"
+}
+stage=""; trap '[ -z "$stage" ] || rm -rf "$stage"' EXIT # the staged config holds the keys: removed on every exit
+write_config() {
+  stage="$(mktemp -d)"
+  config > "$stage/kometa.yml"
+  root_run mkdir -p "$(dirname "$cfg")"
+  root_run install -m 0640 -o root -g kometa "$stage/kometa.yml" "$cfg"
+}
+put_unit() { # UNIT PATH: writes the unit's text to PATH
+  root_run mkdir -p "$unit_dir"
+  "$1" | root_run tee "$2" > /dev/null
+}
+make_state() { root_run mkdir -p "$state"; root_run chown kometa "$state"; }
+
+# The config is written only when absent: an existing one is never overwritten.
+if ! root_run test -e "$cfg"; then act "write $cfg (0640, root:kometa)" write_config; fi
+
+# A unit is written only when it differs; any unit change needs daemon-reload before the timer is enabled.
+unit_changed=0
+for unit in service timer; do
+  path="$unit_dir/kometa.$unit"
+  if ! "$unit" | root_run cmp -s - "$path"; then
+    unit_changed=1
+    act "write $path" put_unit "$unit" "$path"
+  fi
+done
+if [ "$unit_changed" = 1 ] && [ "$mode" = apply ]; then root_run systemctl daemon-reload; fi
+
+if ! root_run test -d "$state"; then act "create $state (owner kometa)" make_state; fi
+if ! systemctl is-enabled --quiet kometa.timer > /dev/null 2>&1; then
+  act "enable kometa.timer" root_run systemctl enable kometa.timer
+fi
+echo "changes: $changes"
