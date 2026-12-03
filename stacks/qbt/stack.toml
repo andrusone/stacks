@@ -1,0 +1,8 @@
+name = "qbt"
+meaning = "qBittorrent behind Mullvad, from stacks/qbt (systemd, no Docker)"
+version = "0.1.0"
+user = "qbt"
+units = ["mullvad-daemon.service", "qbittorrent-nox.service", "mullvad-health.timer"]
+ports = [8080]
+nas_paths = ["/nas/plex/qbt"]
+env = ["MULLVAD_ACCOUNT"]
