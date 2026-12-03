@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# CORE-FR-08 (ST402): named, unbound and chrony are each enabled and active. One line per failure and exit 1; nothing and exit 0 otherwise.
+set -uo pipefail
+
+fails=0
+for unit in named unbound chrony; do
+  if ! systemctl is-enabled --quiet "$unit"; then
+    echo "not ok: $unit is not enabled"
+    fails=$((fails + 1))
+  fi
+  if ! systemctl is-active --quiet "$unit"; then
+    echo "not ok: $unit is not active"
+    fails=$((fails + 1))
+  fi
+done
+[ "$fails" -eq 0 ] || exit 1
