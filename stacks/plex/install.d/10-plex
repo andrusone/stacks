@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# PLEX-FR-02 (ST405): the plex stack's install step 10-plex: the pinned Plex .deb, its data drop-in, daemon-reload, then enable and start.
+# Usage: 10-plex plan|apply. Prints one would: or done: line per change and ends "changes: n". A failing step prints one line and exits 1.
+# PLEX_DEB_URL and PLEX_DEB_SHA256 are read from the environment, else from PLEX_ENV (default /etc/stacks/plex.env; quotes, spaces
+# and a trailing CR stripped), else the pin. Root commands go through PLEX_SUDO (default sudo; several words allowed; empty means none).
+# PLEX_ROOT (default empty) is the folder the drop-in sits under, so tests use a temp folder.
+set -euo pipefail
+
+case "${1:-}" in
+  plan | apply) mode="$1" ;;
+  *) echo "error: 10-plex takes plan or apply" >&2; exit 1 ;;
+esac
+
+fail() { echo "error: $*" >&2; exit 1; }
+
+PIN_VERSION="1.43.5.11029-6bf8af3f0"
+PIN_URL="https://downloads.plex.tv/plex-media-server-new/1.43.5.11029-6bf8af3f0/debian/plexmediaserver_1.43.5.11029-6bf8af3f0_amd64.deb"
+PIN_SHA256="562edf9456be338a24182f837fe5d532d7e75ba7b3d5f6bea2503083e77622e1"
+
+env_file="${PLEX_ENV:-/etc/stacks/plex.env}"
+# envval NAME DEFAULT: the environment's NAME if set, else the env file's last NAME= line, else DEFAULT.
+envval() {
+  local v=""
+  if [ -n "${!1+x}" ]; then printf '%s' "${!1}"; return; fi
+  v="$(grep -h "^$1=" "$env_file" 2> /dev/null | tail -n 1 | cut -d= -f2- \
+    | sed -E -e 's/\r$//' -e 's/^[[:space:]]+//' -e 's/[[:space:]]+$//' -e "s/^[\"'](.*)[\"']$/\1/" || true)"
+  printf '%s' "${v:-$2}"
+}
+
+url="$(envval PLEX_DEB_URL "$PIN_URL")"
+want_sha="$(envval PLEX_DEB_SHA256 "$PIN_SHA256")"
+root="${PLEX_ROOT-}"
+dropin="$root/etc/systemd/system/plexmediaserver.service.d/stack.conf"
+read -ra sudo_words <<< "${PLEX_SUDO-sudo}"
+root_run() { "${sudo_words[@]}" "$@"; }
+# change: a root command that must work; its output is hidden and its failure is one line.
+change() { root_run "$@" > /dev/null 2>&1 || fail "could not run: $*"; }
+
+expected_conf() {
+  printf '[Service]\nEnvironment="PLEX_MEDIA_SERVER_APPLICATION_SUPPORT_DIR=/svr/plex/data"\n'
+}
+
+# fetch_and_install: download the .deb to a temp folder, refuse it unless its SHA-256 is want_sha, then install it by file name.
+# work is global so the EXIT trap still sees it after this function returns.
+fetch_and_install() {
+  local actual
+  work="$(mktemp -d)"
+  trap 'rm -rf "$work"' EXIT
+  curl -fsSL -o "$work/plexmediaserver.deb" "$url" 2> /dev/null || fail "could not download $url"
+  actual="$(sha256sum "$work/plexmediaserver.deb" | cut -d' ' -f1)"
+  [ "$actual" = "$want_sha" ] || fail "refused the Plex .deb: SHA-256 $actual is not $want_sha"
+  change apt-get install -y "$work/plexmediaserver.deb"
+}
+
+n=0
+
+installed="$(dpkg-query -W -f='${Version}' plexmediaserver 2> /dev/null || true)"
+if [ "$installed" != "$PIN_VERSION" ]; then
+  n=$((n + 1))
+  if [ "$mode" = plan ]; then
+    echo "would: install plexmediaserver $PIN_VERSION from its pinned .deb"
+  else
+    fetch_and_install
+    echo "done: install plexmediaserver $PIN_VERSION from its pinned .deb"
+  fi
+fi
+
+if ! root_run test -f "$dropin" || ! expected_conf | root_run cmp -s - "$dropin"; then
+  n=$((n + 1))
+  if [ "$mode" = plan ]; then
+    echo "would: write $dropin, then systemctl daemon-reload"
+  else
+    change mkdir -p "$(dirname "$dropin")"
+    expected_conf | root_run tee "$dropin" > /dev/null || fail "could not write $dropin"
+    change systemctl daemon-reload
+    echo "done: write $dropin, daemon-reload"
+  fi
+fi
+
+enabled=0
+active=0
+if systemctl is-enabled --quiet plexmediaserver 2> /dev/null; then enabled=1; fi
+if systemctl is-active --quiet plexmediaserver 2> /dev/null; then active=1; fi
+if [ "$enabled" = 0 ] || [ "$active" = 0 ]; then
+  n=$((n + 1))
+  if [ "$mode" = plan ]; then
+    echo "would: enable and start plexmediaserver"
+  else
+    if [ "$enabled" = 0 ]; then change systemctl enable plexmediaserver; fi
+    if [ "$active" = 0 ]; then change systemctl start plexmediaserver; fi
+    echo "done: enable and start plexmediaserver"
+  fi
+fi
+
+echo "changes: $n"
