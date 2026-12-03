@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# QBT-FR-16 (ST418): the qbt check step 50-webui: the WebUI answers on 127.0.0.1:8080. One line on failure; exits 1.
+curl -fsS http://127.0.0.1:8080/ > /dev/null 2>&1 || { echo "the WebUI does not answer on 127.0.0.1:8080"; exit 1; }

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# QBT-FR-16 (ST418): the qbt check step 10-package: both packages are at their pins. Prints one line per failure; exits 1.
+bad=0
+pinned() { # NAME WANT: the installed version of NAME is WANT
+  local got
+  got="$(dpkg-query -W -f='${Version}' "$1" 2> /dev/null || true)"
+  if [ "$got" != "$2" ]; then echo "$1 is ${got:-missing}, not $2"; bad=1; fi
+}
+pinned mullvad-vpn 2026.5
+pinned qbittorrent-nox 5.1.4-dmo1
+exit "$bad"

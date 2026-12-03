@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# QBT-FR-16 (ST418): the qbt check step 60-firewall: ufw is active and lists 8080/tcp from 10.10.0.0/16. One line per failure; exits 1.
+bad=0
+read -r -a sudo_words <<< "${QBT_SUDO-sudo}" || true
+root_run() { "${sudo_words[@]+"${sudo_words[@]}"}" "$@"; }
+status="$(root_run ufw status 2> /dev/null || true)"
+grep -Fxq 'Status: active' <<< "$status" || { echo "ufw is not active"; bad=1; }
+awk '$1 == "8080/tcp" && $2 == "ALLOW" && ($3 == "10.10.0.0/16" || ($3 == "IN" && $4 == "10.10.0.0/16")) { found = 1 } END { exit !found }' <<< "$status" \
+  || { echo "ufw does not allow 8080/tcp from 10.10.0.0/16"; bad=1; }
+exit "$bad"
