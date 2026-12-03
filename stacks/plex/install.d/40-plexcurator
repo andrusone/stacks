@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# PLEX-FR-05 (ST408): the plex stack's install step 40-plexcurator. Copies the plexcurator folder, writes its four units with the
+# paths for this layout, copies the example config when absent, and runs daemon-reload when a unit changed. Never enables or starts a timer.
+# Usage: 40-plexcurator plan|apply. Prints one would: or done: line per change, one warning line naming any placeholder left in the
+# units, and ends "changes: n". A failing step prints one line and exits 1. PLEX_SRC overrides the plexcurator folder. Root commands go
+# through PLEX_SUDO (default sudo; several words allowed; empty means none). PLEX_ROOT (default empty) is the folder the paths sit under.
+set -euo pipefail
+
+case "${1:-}" in
+  plan | apply) mode="$1" ;;
+  *) echo "error: 40-plexcurator takes plan or apply" >&2; exit 1 ;;
+esac
+
+fail() { echo "error: $*" >&2; exit 1; }
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+src="${PLEX_SRC:-$HERE/../plexcurator}"
+deploy="$HERE/../deploy"
+example="$HERE/../config.example.toml"
+root="${PLEX_ROOT-}"
+INSTALL=/opt/plex/plexcurator
+CONFIG=/svr/plex/config/plexcurator.toml
+read -ra sudo_words <<< "${PLEX_SUDO-sudo}"
+root_run() { "${sudo_words[@]}" "$@"; }
+# change: a root command that must work; its output is hidden and its failure is one line.
+change() { root_run "$@" > /dev/null 2>&1 || fail "could not run: $*"; }
+
+[ -d "$src" ] || fail "plexcurator folder $src is missing"
+[ -f "$example" ] || fail "config example $example is missing"
+units="plexcurator.service plexcurator.timer plexcurator-backup.service plexcurator-backup.timer"
+for u in $units; do
+  [ -f "$deploy/$u" ] || fail "unit $deploy/$u is missing"
+done
+
+tmp="$(mktemp)"
+trap 'rm -f "$tmp"' EXIT
+n=0
+
+# The folder: copied when diff -r finds a difference, root-owned after the copy.
+dst="$root$INSTALL/plexcurator"
+if ! root_run diff -rq "$src" "$dst" > /dev/null 2>&1; then
+  n=$((n + 1))
+  if [ "$mode" = plan ]; then
+    echo "would: copy $src to $dst"
+  else
+    change rm -rf "$dst"
+    change mkdir -p "$(dirname "$dst")"
+    change cp -a "$src" "$dst"
+    change chown -R root:root "$dst"
+    echo "done: copy $src to $dst"
+  fi
+fi
+
+# The units: rendered with this layout's paths; any other placeholder is kept and named once.
+reload=0
+left=""
+for u in $units; do
+  sed -e "s|@INSTALL@|$INSTALL|g" -e "s|@CONFIG@|$CONFIG|g" -e "s|@USER@|plex|g" -e "s|@MOUNTS@|/nas/plex|g" "$deploy/$u" > "$tmp"
+  left+="$(grep -ohE '@[A-Z_]+@' "$tmp" || true)"$'\n'
+  unit="$root/etc/systemd/system/$u"
+  if ! root_run cmp -s "$tmp" "$unit" 2> /dev/null; then
+    n=$((n + 1))
+    reload=1
+    if [ "$mode" = plan ]; then
+      echo "would: write $unit"
+    else
+      change install -D -m 0644 "$tmp" "$unit"
+      echo "done: write $unit"
+    fi
+  fi
+done
+names="$(printf '%s' "$left" | sed '/^$/d' | sort -u | paste -sd' ' -)"
+if [ -n "$names" ]; then
+  echo "warning: placeholders left as they are in the units: $names"
+fi
+if [ "$reload" = 1 ]; then
+  if [ "$mode" = plan ]; then
+    echo "would: daemon-reload"
+  else
+    change systemctl daemon-reload
+    echo "done: daemon-reload"
+  fi
+fi
+
+# The config: copied from the example only when absent (mode stays as the example sets it).
+cfg="$root$CONFIG"
+if ! root_run test -e "$cfg"; then
+  n=$((n + 1))
+  if [ "$mode" = plan ]; then
+    echo "would: write $cfg from the example"
+  else
+    change install -D -m 0644 "$example" "$cfg"
+    echo "done: write $cfg from the example"
+  fi
+fi
+
+echo "changes: $n"
