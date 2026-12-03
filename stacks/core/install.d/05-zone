@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# CORE-FR-06 (ST396): clones CORE_ZONE_URL once into /svr/core/data/zone-repo, copies the zone file to /svr/core/data/zone/ and checks it with named-checkzone.
+# Usage: 05-zone plan|apply. Prints one would: or done: line per change and ends "changes: n".
+# Reads CORE_ZONE_URL and CORE_ZONE_FILE (default db.core.andrusonline.com) from CORE_ENV (default /etc/stacks/core.env), never sourced.
+# CORE_ROOT (default empty) is the prefix of /svr/core/data. A present clone is left alone.
+# Root commands go through CORE_SUDO (default sudo, empty means none).
+set -euo pipefail
+
+case "${1:-}" in
+  plan | apply) mode="$1" ;;
+  *) echo "error: 05-zone takes plan or apply" >&2; exit 1 ;;
+esac
+
+ENV_FILE="${CORE_ENV:-/etc/stacks/core.env}"
+SUDO="${CORE_SUDO-sudo}"
+root_run() { ${SUDO:+"$SUDO"} "$@"; }
+
+[ -r "$ENV_FILE" ] || { echo "error: $ENV_FILE is missing; the installer blocks until it exists" >&2; exit 1; }
+env_value() {
+  local line
+  line="$(grep -E "^$1=" "$ENV_FILE" | tail -n 1 || true)"
+  line="${line#"$1="}"
+  printf '%s\n' "${line//\"/}"
+}
+url="$(env_value CORE_ZONE_URL)"
+file="$(env_value CORE_ZONE_FILE)"
+file="${file:-db.core.andrusonline.com}"
+[ -n "$url" ] || { echo "error: CORE_ZONE_URL is not set in $ENV_FILE" >&2; exit 1; }
+
+data="${CORE_ROOT:-}/svr/core/data"
+repo="$data/zone-repo"
+zone_dir="$data/zone"
+src="$repo/$file"
+dst="$zone_dir/$file"
+
+n=0
+if [ ! -e "$repo" ]; then
+  if [ "$mode" = plan ]; then
+    echo "would: clone $url to $repo"
+    n=$((n + 1))
+  elif root_run mkdir -p "$data" && root_run git clone --depth 1 --quiet "$url" "$repo" 2> /dev/null; then
+    echo "done: clone $url to $repo"
+    n=$((n + 1))
+  elif [ ! -e "$dst" ]; then
+    echo "error: cannot clone $url and there is no zone copy at $dst" >&2
+    exit 1
+  fi
+fi
+
+# The copy follows the clone. In plan the clone is not made yet, so the copy is planned too.
+if { [ "$mode" = plan ] && [ ! -e "$repo" ]; } || { [ -e "$src" ] && ! cmp -s "$src" "$dst" 2> /dev/null; }; then
+  if [ "$mode" = plan ]; then
+    echo "would: copy $file to $zone_dir"
+  else
+    root_run mkdir -p "$zone_dir"
+    root_run cp "$src" "$dst"
+    root_run chown bind "$dst"
+    # The zone's name is the $ORIGIN in its file, without the trailing dot.
+    # shellcheck disable=SC2016
+    zone="$(awk '$1 == "$ORIGIN" { print $2; exit }' "$dst")"
+    if [ -z "$zone" ]; then
+      root_run rm -f "$dst"
+      echo "error: $file has no \$ORIGIN line" >&2
+      exit 1
+    fi
+    # A zone that fails the check is removed, so BIND never serves it.
+    if ! named-checkzone "${zone%.}" "$dst" > /dev/null; then
+      root_run rm -f "$dst"
+      exit 1
+    fi
+    echo "done: copy $file to $zone_dir"
+  fi
+  n=$((n + 1))
+fi
+echo "changes: $n"
