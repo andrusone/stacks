@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# CORE-FR-01, CORE-FR-08, CORE-NFR-01 (ST395): the core stack's folder, its install and check steps, and the installer's --help.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+ROOT="$(cd "$HERE/.." && pwd -P)"
+K="$ROOT/stacks/core"
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+has() { grep -Fxq -- "$2" "$1" || fail "$1 lacks line: $2"; }
+
+# (1) The folder: stack.toml fields, example.env with the five keys each under a comment, executable steps of at most 40 lines.
+for line in 'name = "core"' 'user = "core"' 'version = "0.1.0"' 'units = ["named.service", "unbound.service", "chrony.service"]' 'ports = [53, 123]' 'nas_paths = []' 'env = ["CORE_ROLE", "CORE_PEER", "CORE_ZONE_URL", "CORE_LAN", "CORE_ADMIN"]'; do
+  has "$K/stack.toml" "$line"
+done
+grep -Eq '^meaning = ".+"' "$K/stack.toml" || fail "stack.toml lacks a meaning"
+for key in CORE_ROLE CORE_PEER CORE_ZONE_URL CORE_LAN CORE_ADMIN; do
+  grep -Eq "^$key=" "$K/example.env" || fail "example.env lacks $key"
+done
+[ "$(grep -Ec '^[A-Z_]+=' "$K/example.env")" -eq 5 ] || fail "example.env does not hold exactly five keys"
+has "$K/example.env" 'CORE_ROLE=primary'
+awk '/^[A-Z_]+=/ && prev !~ /^#/ { print "no comment above: " $0; bad = 1 } { prev = $0 } END { exit bad + 0 }' "$K/example.env" || fail "a key in example.env has no comment above it"
+[ -x "$K/install" ] && [ -x "$K/check" ] || fail "install or check is not executable"
+[ "$(wc -l < "$K/install")" -le 40 ] || fail "install is over 40 lines"
+[ "$(wc -l < "$K/check")" -le 40 ] || fail "check is over 40 lines"
+
+# (2) The installer lists core with its meaning, and loads its stack.toml without a problem (a stack that fails to load is left out and reported with its path).
+(cd "$ROOT" && STACKS_DIR="$ROOT/stacks" ./setup-stacks.sh --help > "$T/help" 2> "$T/help.err") || fail "--help exited non-zero"
+grep -Eq '^  core  .+' "$T/help" || fail "--help does not list core"
+! grep -Fq 'core/stack.toml' "$T/help" "$T/help.err" || fail "the installer reports a problem with stacks/core/stack.toml"
+
+# The steps run from a temp copy whose install.d/ and check.d/ are empty, so the tests never see steps a later rung adds.
+C="$T/core"
+mkdir -p "$C/install.d" "$C/check.d"
+cp "$K/install" "$K/check" "$C/"
+
+# (3) install: plan with an empty install.d/ ends changes: 0; a bogus or missing argument exits 1.
+[ "$(bash "$C/install" plan | tail -n 1)" = "changes: 0" ] || fail "install plan with empty install.d did not end changes: 0"
+if bash "$C/install" bogus > /dev/null 2>&1; then fail "install accepted a bogus argument"; fi
+if bash "$C/install" > /dev/null 2>&1; then fail "install accepted no argument"; fi
+
+# (4) install: a failing step stops it with a non-zero exit, and its line is printed with no total.
+printf '%s\n' '#!/usr/bin/env bash' 'echo "broken step"' 'exit 3' > "$C/install.d/10-bad"
+chmod +x "$C/install.d/10-bad"
+if bash "$C/install" apply > "$T/bad" 2> /dev/null; then fail "install exited 0 with a failing step"; fi
+grep -Fxq 'broken step' "$T/bad" || fail "install did not print the failing step's line"
+! grep -Fq 'changes:' "$T/bad" || fail "install printed a total after a failing step"
+
+# (5) check: with an empty check.d/ it prints ok.
+[ "$(bash "$C/check")" = "ok" ] || fail "check with empty check.d did not print ok"
+
+echo "ok: core-stack.test"
