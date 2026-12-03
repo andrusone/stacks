@@ -28,8 +28,9 @@ addr="$(env_value CORE_ADDR)"
 file="$(env_value CORE_ZONE_FILE)"
 file="${file:-db.core.andrusonline.com}"
 
-cidr='^([0-9]{1,3}\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$'
-ipv4='^([0-9]{1,3}\.){3}[0-9]{1,3}$'
+octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+cidr="^($octet\\.){3}$octet/([0-9]|[12][0-9]|3[0-2])\$"
+ipv4="^($octet\\.){3}$octet\$"
 [[ "$lan" =~ $cidr ]] || { echo "error: CORE_LAN must be an IPv4 CIDR such as 10.10.0.0/16, in $ENV_FILE" >&2; exit 1; }
 if [ -z "$addr" ]; then
   addr="$(ip -4 route get 1.1.1.1 2> /dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit } }' || true)"

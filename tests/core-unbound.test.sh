@@ -109,7 +109,7 @@ if step apply > /dev/null 2> "$T/err"; then fail "apply passed with no node addr
 [ ! -e "$CONF" ] || fail "missing node address wrote the config"
 
 # (6) A CORE_LAN that is not an IPv4 CIDR is refused with one line, and nothing runs.
-for bad in 10.10.0.0 10.10.0.0/33 fd00::/64 10.10.0/16 ''; do
+for bad in 10.10.0.0 10.10.0.0/33 fd00::/64 10.10.0/16 999.0.0.0/8 256.1.1.1/24 ''; do
   reset
   if [ -n "$bad" ]; then env_for "$bad" 10.10.0.2; else printf 'CORE_ADDR=10.10.0.2\n' > "$CORE_ENV"; fi
   if step apply > /dev/null 2> "$T/err"; then fail "apply passed with CORE_LAN '$bad'"; fi
