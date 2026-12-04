@@ -31,7 +31,12 @@ root="${CORE_ROOT:-}"
 zone_path="/svr/core/data/zone/$file"
 zone_copy="$root$zone_path"
 bind_dir="$root/etc/bind"
-[ -r "$zone_copy" ] || { echo "error: no zone file at $zone_path; the 05-zone step copies it" >&2; exit 1; }
+# In plan, 05-zone has not copied the zone yet: when the env names a zone origin, both files and the restart are would: lines.
+if [ ! -r "$zone_copy" ]; then
+  [ "$mode" = plan ] && [ -n "$(env_value CORE_ZONE_URL)" ] || { echo "error: no zone file at $zone_path; the 05-zone step copies it" >&2; exit 1; }
+  printf '%s\n' 'would: write /etc/bind/named.conf.options' 'would: write /etc/bind/named.conf.local' 'would: restart named' 'changes: 3'
+  exit 0
+fi
 # shellcheck disable=SC2016
 origin="$(awk '$1 == "$ORIGIN" { print $2; exit }' "$zone_copy")"
 [ -n "$origin" ] || { echo "error: $zone_path has no \$ORIGIN line" >&2; exit 1; }

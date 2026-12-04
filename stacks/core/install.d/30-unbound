@@ -39,7 +39,12 @@ fi
 
 root="${CORE_ROOT:-}"
 zone_path="/svr/core/data/zone/$file"
-[ -r "$root$zone_path" ] || { echo "error: no zone file at $zone_path; the 05-zone step copies it" >&2; exit 1; }
+# In plan, 05-zone has not copied the zone yet: when the env names a zone origin, both lines are would: lines.
+if [ ! -r "$root$zone_path" ]; then
+  [ "$mode" = plan ] && [ -n "$(env_value CORE_ZONE_URL)" ] || { echo "error: no zone file at $zone_path; the 05-zone step copies it" >&2; exit 1; }
+  printf '%s\n' 'would: write /etc/unbound/unbound.conf.d/core.conf' 'would: restart unbound' 'changes: 2'
+  exit 0
+fi
 # shellcheck disable=SC2016
 origin="$(awk '$1 == "$ORIGIN" { print $2; exit }' "$root$zone_path")"
 [ -n "$origin" ] || { echo "error: $zone_path has no \$ORIGIN line" >&2; exit 1; }

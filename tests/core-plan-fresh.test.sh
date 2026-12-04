@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# CORE-FR-08 (ST434): the core stack's whole install plan on a fresh machine (no zone copy yet), with a local bare zone repo as CORE_ZONE_URL.
+# Root commands and tools are stubs, and CORE_ROOT is a temp folder, so nothing on the real system is touched.
+# shellcheck disable=SC2016
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+ROOT="$(cd "$HERE/.." && pwd -P)"
+STEP="$ROOT/stacks/core/install"
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+export CORE_ENV="$T/core.env" CORE_ROOT="$T/root" CORE_SUDO="$T/bin/rootcmd" STUB_DIR="$T"
+mkdir -p "$T/bin" "$T/root"
+: > "$T/calls"
+printf '#!/usr/bin/env bash\necho "root $*" >> "$STUB_DIR/calls"\nexec "$@"\n' > "$T/bin/rootcmd"
+printf '#!/usr/bin/env bash\necho "dpkg-query $*" >> "$STUB_DIR/calls"\nexit 1\n' > "$T/bin/dpkg-query"
+printf '#!/usr/bin/env bash\necho "ufw $*" >> "$STUB_DIR/calls"\necho "Status: active"\n' > "$T/bin/ufw"
+for tool in named-checkconf named-checkzone unbound-checkconf systemctl; do
+  printf '#!/usr/bin/env bash\necho "%s $*" >> "$STUB_DIR/calls"\n' "$tool" > "$T/bin/$tool"
+done
+chmod +x "$T"/bin/*
+export PATH="$T/bin:$PATH"
+
+# The zone lives in a local bare repository, the origin CORE_ZONE_URL names.
+ZONE_FILE=db.core.andrusonline.com
+git init -q --bare "$T/zone.git"
+git init -q "$T/src"
+printf '%s\n' '$ORIGIN core.andrusonline.com.' '$TTL 3600' \
+  '@ IN SOA ns1.core.andrusonline.com. hostmaster.core.andrusonline.com. 1 3600 900 604800 300' \
+  '@ IN NS ns1.core.andrusonline.com.' 'ns1 IN A 10.10.0.2' > "$T/src/$ZONE_FILE"
+git -C "$T/src" add "$ZONE_FILE"
+git -C "$T/src" -c user.name=test -c user.email=test@example.invalid commit -q -m zone
+git -C "$T/src" push -q "$T/zone.git" HEAD:refs/heads/main
+printf 'CORE_ROLE=primary\nCORE_PEER=10.10.0.3\nCORE_ZONE_URL=%s\nCORE_LAN=10.10.0.0/16\nCORE_ADMIN=10.10.0.9\nCORE_ADDR=10.10.0.2\n' "$T/zone.git" > "$CORE_ENV"
+
+# (1) The whole plan exits 0, names every step's change, and ends with changes: 16 on its last line.
+out="$(bash "$STEP" plan)" || fail "the core plan did not exit 0"
+for line in 'would: clone ' 'would: copy db.core.andrusonline.com to' 'would: install bind9' 'would: install bind9-utils' \
+  'would: install unbound' 'would: install chrony' 'would: write /etc/bind/named.conf.options' 'would: restart named' \
+  'would: write /etc/unbound/unbound.conf.d/core.conf' 'would: restart unbound' 'chrony/conf.d/core.conf, then restart chrony' \
+  'would: allow 53/tcp from 10.10.0.0/16' 'would: allow 22/tcp from 10.10.0.9'; do
+  grep -Fq "$line" <<< "$out" || fail "plan has no line: $line"
+done
+[ "$(tail -n 1 <<< "$out")" = "changes: 16" ] || fail "plan does not end changes: 16 (got: $(tail -n 1 <<< "$out"))"
+
+# (2) The plan changes nothing: no file under the root, and no named, unbound or checkconf call.
+[ -z "$(find "$T/root" -mindepth 1)" ] || fail "plan created a file under the root"
+grep -q 'systemctl' "$T/calls" && fail "plan ran systemctl"
+grep -Eq '^(named|unbound)-checkconf' "$T/calls" && fail "plan ran a config check"
+
+# (3) With no zone origin in the env, no zone can ever arrive: plan and apply of 20-bind and 30-unbound stop with the zone error.
+grep -v '^CORE_ZONE_URL=' "$CORE_ENV" > "$T/nourl.env"
+for step in 20-bind 30-unbound; do
+  if CORE_ENV="$T/nourl.env" bash "$ROOT/stacks/core/install.d/$step" plan > /dev/null 2> "$T/err"; then fail "$step plan passed with no zone origin"; fi
+  grep -Fq 'no zone file' "$T/err" || fail "$step plan did not say no zone file"
+  if bash "$ROOT/stacks/core/install.d/$step" apply > /dev/null 2> "$T/err"; then fail "$step apply passed with no zone copy"; fi
+  grep -Fq 'no zone file' "$T/err" || fail "$step apply did not say no zone file"
+done
+
+echo "ok: core-plan-fresh.test"
