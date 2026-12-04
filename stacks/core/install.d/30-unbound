@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # CORE-FR-04 (ST399): Unbound answers the LAN on the node address and forwards the core zone to BIND on 127.0.0.1:5353.
+# When the config file is already right, it enables or starts unbound if off (ST454, as 40-chrony does for chrony: ST452).
 # Usage: 30-unbound plan|apply. Prints one would: or done: line per change and ends "changes: n".
 # Reads CORE_LAN, CORE_ADDR (optional) and CORE_ZONE_FILE (default db.core.andrusonline.com) from CORE_ENV (default /etc/stacks/core.env), never sourced.
 # The node address is CORE_ADDR, else the source address of the route to 1.1.1.1. CORE_ROOT (default empty) is the prefix of /etc/unbound and /svr/core/data.
@@ -71,6 +72,17 @@ stub-zone:
 	stub-addr: 127.0.0.1@5353
 EOF
 unbound-checkconf "$tmp/core.conf" > /dev/null || exit 1
+# ST448: a failed start says why: the checker's view of the options, every listener on :53, and the journal's last 20 lines. ST454: start too.
+unbound_up() {
+  root_run systemctl "$1" unbound && return 0
+  {
+    root_run unbound-checkconf -o interface -o do-ip6 -o port "$root/etc/unbound/unbound.conf" 2>&1 || true
+    root_run ss -H -lnptu 'sport = :53' 2>&1 || true
+    root_run journalctl -u unbound -n 20 --no-pager -o cat 2>&1 || true
+  } | sed 's/^/unbound: /' >&2
+  echo "error: 30-unbound failed: unbound did not start" >&2
+  exit 1
+}
 
 dst="$root/etc/unbound/unbound.conf.d/core.conf"
 n=0
@@ -99,18 +111,20 @@ if ! cmp -s "$tmp/core.conf" "$dst" 2> /dev/null; then
     root_run cp "$tmp/core.conf" "$dst"
     echo "done: write /etc/unbound/unbound.conf.d/core.conf"
     root_run systemctl enable unbound
-    if ! root_run systemctl restart unbound; then
-      # ST448: say why: the checker's view of the options, every listener on :53, and the journal's last 20 lines.
-      {
-        root_run unbound-checkconf -o interface -o do-ip6 -o port "$root/etc/unbound/unbound.conf" 2>&1 || true
-        root_run ss -H -lnptu 'sport = :53' 2>&1 || true
-        root_run journalctl -u unbound -n 20 --no-pager -o cat 2>&1 || true
-      } | sed 's/^/unbound: /' >&2
-      echo "error: 30-unbound failed: unbound did not start" >&2
-      exit 1
-    fi
+    unbound_up restart
     echo "done: restart unbound"
   fi
   n=3
+else
+  # ST454: a right file does not mean unbound runs (an earlier failed start leaves the unit failed, start limit hit), so apply clears that first (no counted change); each fix is one change.
+  if [ "$mode" = apply ]; then root_run systemctl reset-failed unbound; fi
+  if ! root_run systemctl is-enabled --quiet unbound; then
+    if [ "$mode" = plan ]; then echo "would: enable unbound"; else root_run systemctl enable unbound; echo "done: enable unbound"; fi
+    n=$((n + 1))
+  fi
+  if ! root_run systemctl is-active --quiet unbound; then
+    if [ "$mode" = plan ]; then echo "would: start unbound"; else unbound_up start; echo "done: start unbound"; fi
+    n=$((n + 1))
+  fi
 fi
 echo "changes: $n"

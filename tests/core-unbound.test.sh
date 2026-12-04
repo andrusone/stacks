@@ -30,11 +30,20 @@ if grep -q 'stub-addr: 127.0.0.1' "$f" && ! grep -Fxq '	do-not-query-localhost: 
 fi
 echo "$f: no errors"
 STUB
-# systemctl: a restart fails while $STUB_DIR/restart_fail exists (ST448).
+# systemctl: a restart fails while $STUB_DIR/restart_fail exists (ST448). ST454: enabled and active are markers that enable and start set; a failed unit
+# ($STUB_DIR/failed) or start_fail makes start fail, and reset-failed clears the failure (the start limit).
 cat > "$T/bin/systemctl" <<'STUB'
 #!/usr/bin/env bash
 echo "systemctl $*" >> "$STUB_DIR/calls"
-if [ "$*" = "restart unbound" ] && [ -f "$STUB_DIR/restart_fail" ]; then exit 1; fi
+case "$*" in
+  "is-enabled --quiet unbound") [ -e "$STUB_DIR/enabled" ] ;;
+  "is-active --quiet unbound") [ -e "$STUB_DIR/active" ] ;;
+  "enable unbound") touch "$STUB_DIR/enabled" ;;
+  "reset-failed unbound") rm -f "$STUB_DIR/failed" ;;
+  "stop unbound") rm -f "$STUB_DIR/active" ;;
+  "start unbound") [ ! -e "$STUB_DIR/failed" ] && [ ! -e "$STUB_DIR/start_fail" ] && touch "$STUB_DIR/active" ;;
+  "restart unbound") [ ! -e "$STUB_DIR/restart_fail" ] && touch "$STUB_DIR/active" ;;
+esac
 STUB
 # ss (ST448): shows a rogue listener on [::1]:53 for the first $STUB_DIR/ss_held calls (none when the file is absent); counts its calls in ss_polls.
 cat > "$T/bin/ss" <<'STUB'
@@ -78,12 +87,12 @@ env_for() {
   printf 'CORE_LAN=%s\n' "$1" > "$CORE_ENV"
   if [ -n "${2:-}" ]; then printf 'CORE_ADDR=%s\n' "$2" >> "$CORE_ENV"; fi
 }
-reset() { rm -rf "$T/root"; rm -f "$T/checkconf_fail" "$T/ip_fail" "$T/restart_fail" "$T/ss_held" "$T/ss_polls"; : > "$T/calls"; mkdir -p "$(dirname "$ZONE_COPY")"; printf '%s\n' "$ZONE" > "$ZONE_COPY"; }
+reset() { rm -rf "$T/root"; rm -f "$T/checkconf_fail" "$T/ip_fail" "$T/restart_fail" "$T/start_fail" "$T/ss_held" "$T/ss_polls" "$T/enabled" "$T/active" "$T/failed"; : > "$T/calls"; mkdir -p "$(dirname "$ZONE_COPY")"; printf '%s\n' "$ZONE" > "$ZONE_COPY"; }
 count() { grep -c "^$1" "$T/calls" || true; }
 
 # (1) The step is small, shellcheck-clean and rejects a bad or missing argument.
 [ -x "$STEP" ] || fail "30-unbound is not executable"
-[ "$(wc -l < "$STEP")" -le 120 ] || fail "30-unbound is over 120 lines"
+[ "$(wc -l < "$STEP")" -le 141 ] || fail "30-unbound is over 141 lines (ST454: 116 before, 25 lines allowed)"
 shellcheck "$STEP" || fail "shellcheck on 30-unbound"
 if step bogus > /dev/null 2>&1; then fail "accepted a bogus argument"; fi
 if step > /dev/null 2>&1; then fail "accepted no argument"; fi
@@ -123,7 +132,7 @@ grep -Fxq 'root systemctl restart unbound' "$T/calls" || fail "unbound was not r
 : > "$T/calls"
 [ "$(step apply)" = "changes: 0" ] || fail "rerun apply did not end changes: 0"
 [ "$(step plan)" = "changes: 0" ] || fail "plan after rerun did not end changes: 0"
-[ "$(count systemctl)" -eq 0 ] || fail "rerun stopped or restarted unbound"
+grep -Eq 'systemctl (stop|enable|start|restart) ' "$T/calls" && fail "rerun stopped, enabled, started or restarted unbound"
 [ "$(count ss)" -eq 0 ] || fail "rerun checked port 53"
 
 # (4) With no CORE_ADDR the node address is the source of the route to 1.1.1.1.
@@ -220,5 +229,46 @@ grep -Fq 'unbound: /' "$T/err" || fail "the checker's view of the config was not
 grep -Fq 'unbound: journal: unbound stub line' "$T/err" || fail "the journal tail was not printed"
 grep -Fq 'error: 30-unbound failed: unbound did not start' "$T/err" || fail "the failed start was not named"
 if grep -qv '^unbound: \|^error: 30-unbound failed' "$T/err"; then fail "a diagnostic line lacks the unbound: prefix"; fi
+
+# (11) ST454: the file is right and unbound is off (disabled and inactive): plan says both, apply enables and starts it, two changes.
+reset
+env_for 10.10.0.0/16 10.10.0.2
+step apply > /dev/null
+rm -f "$T/enabled" "$T/active"
+: > "$T/calls"
+[ "$(step plan)" = "$(printf '%s\n' 'would: enable unbound' 'would: start unbound' 'changes: 2')" ] || fail "plan with the file right and unbound off is wrong"
+grep -Eq 'systemctl (reset-failed|stop|enable|start|restart) ' "$T/calls" && fail "plan changed the unbound service"
+[ "$(step apply)" = "$(printf '%s\n' 'done: enable unbound' 'done: start unbound' 'changes: 2')" ] || fail "apply with the file right and unbound off is wrong"
+
+# (12) ST454: the file is right, unbound is enabled, and its unit failed (start limit hit): apply resets the failure before the start, one change.
+reset
+env_for 10.10.0.0/16 10.10.0.2
+step apply > /dev/null
+rm -f "$T/active"
+touch "$T/failed"
+: > "$T/calls"
+[ "$(step apply | tail -n 1)" = "changes: 1" ] || fail "a failed unit with the file right did not end changes: 1"
+rf="$(grep -nFx 'systemctl reset-failed unbound' "$T/calls" | head -n 1 | cut -d: -f1)"
+st="$(grep -nFx 'systemctl start unbound' "$T/calls" | head -n 1 | cut -d: -f1)"
+[ -n "$rf" ] && [ -n "$st" ] && [ "$rf" -lt "$st" ] || fail "a failed unit was not reset before the start"
+
+# (13) ST454: the file is right and the service is on: no change, and no enable, start, stop or restart, in apply or plan.
+reset
+env_for 10.10.0.0/16 10.10.0.2
+step apply > /dev/null
+: > "$T/calls"
+[ "$(step apply | tail -n 1)" = "changes: 0" ] || fail "file right with unbound on did not end changes: 0"
+[ "$(step plan | tail -n 1)" = "changes: 0" ] || fail "plan with the file right and unbound on did not end changes: 0"
+grep -Eq 'systemctl (stop|enable|start|restart) ' "$T/calls" && fail "a file right with unbound on changed the service"
+
+# (14) ST454: the file is right and unbound will not start: exit 1 with the ST448 diagnostics, and no done: line for the start.
+reset
+env_for 10.10.0.0/16 10.10.0.2
+step apply > /dev/null
+rm -f "$T/enabled" "$T/active"
+touch "$T/start_fail"
+if step apply > "$T/out" 2> "$T/err"; then fail "apply passed when unbound would not start on a right file"; fi
+grep -Fq 'unbound: journal: unbound stub line' "$T/err" || fail "the journal tail was not printed for a failed start"
+grep -Fq 'error: 30-unbound failed: unbound did not start' "$T/err" || fail "the failed start was not named"
 
 echo "ok: core-unbound.test"
