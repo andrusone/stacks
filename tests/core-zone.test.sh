@@ -35,7 +35,13 @@ cat > "$T/bin/chown" <<'STUB'
 #!/usr/bin/env bash
 echo "chown $*" >> "$STUB_DIR/calls"
 STUB
-chmod +x "$T/bin/named-checkzone" "$T/bin/rootcmd" "$T/bin/chown"
+# ST440: bind is known unless $STUB_DIR/no-bind exists (a host where bind9 is not installed yet).
+cat > "$T/bin/getent" <<'STUB'
+#!/usr/bin/env bash
+[ -e "$STUB_DIR/no-bind" ] && exit 2
+exit 0
+STUB
+chmod +x "$T/bin/named-checkzone" "$T/bin/rootcmd" "$T/bin/chown" "$T/bin/getent"
 export PATH="$T/bin:$PATH"
 
 GOOD=$(printf '%s\n' '$ORIGIN core.andrusonline.com.' '$TTL 3600' \
@@ -167,5 +173,14 @@ chmod u+rwx "$DATA"
 [ "$status" -eq 0 ] || fail "apply with a failed clone and a closed core folder exited $status: $(cat "$T/err")"
 [ "$(cat "$T/out")" = "changes: 0" ] || fail "apply with a failed clone and a closed core folder did not end changes: 0"
 [ "$(cat "$ZONE_DST")" = "$GOOD" ] || fail "the zone copy was lost or changed"
+
+# (11) ST440: with no bind user yet (bind9 not installed), the copy is made and nothing is chowned; 20-bind gives it to bind later.
+reset
+touch "$T/no-bind"
+env_for "$T/origin.git"
+step apply > "$T/out" || fail "apply without a bind user failed"
+grep -Fxq "done: copy $ZONE_FILE to $T/root/svr/core/data/zone" "$T/out" || fail "no copy without a bind user"
+! grep -q chown "$T/calls" || fail "chowned the copy before the bind user exists"
+rm -f "$T/no-bind"
 
 echo "ok: core-zone.test"

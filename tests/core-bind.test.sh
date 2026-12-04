@@ -42,7 +42,30 @@ cat > "$T/bin/rootcmd" <<'STUB'
 echo "root $*" >> "$STUB_DIR/calls"
 exec "$@"
 STUB
-chmod +x "$T/bin/named-checkzone" "$T/bin/named-checkconf" "$T/bin/systemctl" "$T/bin/rootcmd"
+# ST440: zone-owner is the zone copy's owner (chown sets it, stat reports it); core-members is group core's members (usermod sets it).
+cat > "$T/bin/getent" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  "passwd bind") exit 0 ;;
+  "group core") echo "core:x:990:$(cat "$STUB_DIR/core-members" 2> /dev/null)" ;;
+  *) exit 2 ;;
+esac
+STUB
+cat > "$T/bin/chown" <<'STUB'
+#!/usr/bin/env bash
+[ "$1" = bind ] && echo bind > "$STUB_DIR/zone-owner"
+exit 0
+STUB
+cat > "$T/bin/stat" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in "-c %U "*) cat "$STUB_DIR/zone-owner" 2> /dev/null || echo root ;; *) exec /usr/bin/stat "$@" ;; esac
+STUB
+cat > "$T/bin/usermod" <<'STUB'
+#!/usr/bin/env bash
+[ "$1 $2" = "-aG core" ] && printf %s "$3" > "$STUB_DIR/core-members"
+exit 0
+STUB
+chmod +x "$T/bin/named-checkzone" "$T/bin/named-checkconf" "$T/bin/systemctl" "$T/bin/rootcmd" "$T/bin/getent" "$T/bin/chown" "$T/bin/stat" "$T/bin/usermod"
 export PATH="$T/bin:$PATH"
 
 ZONE=$(printf '%s\n' '$ORIGIN core.andrusonline.com.' '$TTL 3600' \
@@ -53,7 +76,7 @@ BROKEN=$(printf '%s\n' '$ORIGIN core.andrusonline.com.' 'broken IN A not-an-addr
 step() { bash "$STEP" "$@"; }
 env_for() { printf 'CORE_PEER=%s\n' "$1" > "$CORE_ENV"; }
 put_zone() { mkdir -p "$(dirname "$ZONE_COPY")"; printf '%s\n' "$1" > "$ZONE_COPY"; }
-reset() { rm -rf "$T/root"; rm -f "$T/checkconf_fail"; : > "$T/calls"; put_zone "$1"; }
+reset() { rm -rf "$T/root"; rm -f "$T/checkconf_fail" "$T/zone-owner"; : > "$T/calls"; put_zone "$1"; }
 count() { grep -c "^$1" "$T/calls" || true; }
 
 # (1) The step is small, shellcheck-clean and rejects a bad or missing argument.
@@ -66,12 +89,15 @@ if step > /dev/null 2>&1; then fail "accepted no argument"; fi
 # (2) Fresh: plan names two writes and a restart and writes nothing; apply writes both files, checks them and restarts named.
 reset "$ZONE"
 env_for 10.10.0.3
-[ "$(step plan)" = "$(printf '%s\n' 'would: write /etc/bind/named.conf.options' 'would: write /etc/bind/named.conf.local' 'would: restart named' 'changes: 3')" ] \
-  || fail "plan on a fresh machine did not name two writes and a restart"
+[ "$(step plan)" = "$(printf '%s\n' "would: give $ZONE_COPY to bind" 'would: add bind to group core' 'would: write /etc/bind/named.conf.options' 'would: write /etc/bind/named.conf.local' 'would: restart named' 'changes: 5')" ] \
+  || fail "plan on a fresh machine did not name the owner, the group, two writes and a restart"
 [ ! -e "$OPTIONS" ] && [ ! -e "$LOCAL" ] || fail "plan wrote a file"
 [ "$(count systemctl)" -eq 0 ] && [ "$(count named-checkconf)" -eq 0 ] || fail "plan restarted named or ran checkconf"
-[ "$(step apply)" = "$(printf '%s\n' 'done: write /etc/bind/named.conf.options' 'done: write /etc/bind/named.conf.local' 'done: restart named' 'changes: 3')" ] \
-  || fail "apply on a fresh machine did not print two writes and a restart with changes: 3"
+[ ! -e "$T/zone-owner" ] && [ ! -e "$T/core-members" ] || fail "plan changed the owner or the group"
+[ "$(step apply)" = "$(printf '%s\n' "done: give $ZONE_COPY to bind" 'done: add bind to group core' 'done: write /etc/bind/named.conf.options' 'done: write /etc/bind/named.conf.local' 'done: restart named' 'changes: 5')" ] \
+  || fail "apply on a fresh machine did not print the owner, the group, two writes and a restart with changes: 5"
+[ "$(cat "$T/zone-owner")" = bind ] || fail "the zone copy is not owned by bind"
+[ "$(cat "$T/core-members")" = bind ] || fail "bind is not in group core"
 grep -Fq 'listen-on port 5353 { 127.0.0.1; };' "$OPTIONS" || fail "options do not listen on 127.0.0.1 port 5353"
 grep -Fq 'listen-on-v6 { none; };' "$OPTIONS" || fail "options leave IPv6 listening"
 grep -Fq 'recursion no;' "$OPTIONS" || fail "options do not turn recursion off"
@@ -89,6 +115,7 @@ grep -Fxq 'root systemctl restart named' "$T/calls" || fail "named was not resta
 [ "$(step plan)" = "changes: 0" ] || fail "plan after rerun did not end changes: 0"
 [ "$(count systemctl)" -eq 2 ] || fail "rerun restarted named"
 [ "$(count named-checkconf)" -eq 1 ] || fail "rerun ran checkconf again"
+[ "$(count 'root chown')" -eq 1 ] && [ "$(count 'root usermod')" -eq 1 ] || fail "rerun gave the zone or the group again"
 
 # (4) A changed CORE_PEER rewrites only the options file, and names only that write and the restart.
 env_for 10.10.0.9

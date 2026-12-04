@@ -30,7 +30,11 @@ DATA="$CORE_ROOT/svr/core/data"
 mkdir -p "$DATA" && chmod 000 "$DATA"
 export STUB_DATA="$DATA"
 stub "$T/bin/rootcmd" 'chmod u+rwx "$STUB_DATA" 2> /dev/null; "$@"; rc=$?; chmod 000 "$STUB_DATA" 2> /dev/null; exit $rc'
-stub "$T/bin/chown" 'exit 0'
+# The bind user exists once bind9 is installed; chown refuses an unknown user as the host does. zone-owner and core-members hold what chown and usermod set (ST440).
+stub "$T/bin/getent" 'case "$*" in "passwd bind") grep -qx bind9 "$STUB_DIR/installed" 2> /dev/null ;; "group core") echo "core:x:990:$(cat "$STUB_DIR/core-members" 2> /dev/null)" ;; *) exit 2 ;; esac'
+stub "$T/bin/chown" '[ "$1" = bind ] || exit 0; getent passwd bind > /dev/null || { echo "chown: invalid user: bind" >&2; exit 1; }; echo bind > "$STUB_DIR/zone-owner"'
+stub "$T/bin/stat" 'case "$*" in "-c %U "*) cat "$STUB_DIR/zone-owner" 2> /dev/null || echo root ;; *) exec /usr/bin/stat "$@" ;; esac'
+stub "$T/bin/usermod" '[ "$1 $2" = "-aG core" ] && printf %s "$3" > "$STUB_DIR/core-members"'
 stub "$T/bin/dpkg-query" 'grep -qx "${!#}" "$STUB_DIR/installed" 2> /dev/null && echo "install ok installed" || exit 1'
 stub "$T/bin/apt-get" '[ "$1" = install ] || exit 0; for a in "${@:2}"; do case "$a" in -*) ;; *) echo "$a" >> "$STUB_DIR/installed" ;; esac; done; cp "$STUB_DIR"/tools/* "$STUB_DIR/bin/"'
 stub "$T/bin/ufw" 'if [ "$1" = status ]; then echo "Status: active"; cat "$STUB_DIR/ufw.rules" 2> /dev/null || true; else echo "$7/$9 ALLOW $3" >> "$STUB_DIR/ufw.rules"; fi'
@@ -63,10 +67,15 @@ bind="$(line_of 'done: write /etc/bind/named.conf.options' "$out")"
 [ -n "$bind" ] || fail "fresh apply did not write the BIND config"
 [ "$copy" -lt "$bind" ] || fail "the zone was copied after 20-bind ran"
 for line in 'done: clone ' 'done: install bind9-utils' 'done: restart named' 'done: restart unbound' \
-  'done: allow 53/tcp from 10.10.0.0/16' 'done: write the zone-sync units, then enable core-zone-sync.timer'; do
+  'done: allow 53/tcp from 10.10.0.0/16' 'done: write the zone-sync units, then enable core-zone-sync.timer' 'done: add bind to group core'; do
   grep -Fq "$line" <<< "$out" || fail "apply has no line: $line"
 done
 grep -q '^error' <<< "$out" && fail "fresh apply printed an error line"
+# ST440: 05-zone leaves the copy to 20-bind, which gives it to bind (after 10-packages made the user) before it writes the config, and bind joins core.
+own="$(line_of "done: give $CORE_ROOT/svr/core/data/zone/$ZONE to bind" "$out")"
+[ -n "$own" ] && [ "$own" -lt "$bind" ] || fail "20-bind did not give the zone copy to bind before writing the config"
+[ "$(cat "$T/zone-owner")" = bind ] || fail "the zone copy is not owned by bind"
+[ "$(cat "$T/core-members")" = bind ] || fail "bind is not in group core"
 "$T/bin/rootcmd" test -r "$CORE_ROOT/svr/core/data/zone/$ZONE" || fail "the zone copy is not on disk after apply"
 
 # (2) A second apply and a plan both end changes: 0.

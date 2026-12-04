@@ -66,6 +66,21 @@ EOF
 
 n=0
 changed=0
+# 05-zone copies the zone before bind9 creates the bind user, so the copy may still be root's: bind owns it here (ST440).
+if [ "$(root_run stat -c %U "$zone_copy")" != bind ]; then
+  if [ "$mode" = plan ]; then echo "would: give $zone_copy to bind"; else root_run chown bind "$zone_copy"; echo "done: give $zone_copy to bind"; fi
+  n=$((n + 1))
+fi
+# named runs as bind and the core folder is mode 750, so bind joins group core to reach the zone copy; named restarts to get the group.
+members="$(getent group core 2> /dev/null | cut -d: -f4 || true)"
+case ",$members," in
+  *,bind,*) ;;
+  *)
+    if [ "$mode" = plan ]; then echo "would: add bind to group core"; else root_run usermod -aG core bind; echo "done: add bind to group core"; fi
+    n=$((n + 1))
+    changed=1
+    ;;
+esac
 for name in named.conf.options named.conf.local; do
   if cmp -s "$tmp/$name" "$bind_dir/$name" 2> /dev/null; then continue; fi
   if [ "$mode" = plan ]; then
