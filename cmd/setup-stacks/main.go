@@ -14,18 +14,15 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-// run is the command on this machine: the real paths from realEnv.
+// run is the command on this machine: the real paths from realEnv. setup-stacks.sh sets STACKS_CLONE to
+// its own folder; without it the program does not know where the clone is, so it stops.
 func run(argv []string, stdout, stderr io.Writer) int {
-	home, err := os.UserHomeDir()
-	if err != nil && os.Getenv("STACKS_DIR") == "" {
-		if _, perr := parseArgs(argv); perr != nil {
-			fmt.Fprintf(stderr, "error: %s\n", perr)
-			return 2
-		}
-		fmt.Fprintln(stderr, "error: no home folder, and STACKS_DIR is not set")
+	clone := os.Getenv("STACKS_CLONE")
+	if clone == "" {
+		fmt.Fprintln(stderr, "error: STACKS_CLONE is not set; run setup-stacks.sh")
 		return 1
 	}
-	return runWith(argv, stdout, stderr, realEnv(home))
+	return runWith(argv, stdout, stderr, realEnv(clone))
 }
 
 // runWith is the command with every path and check passed in, so tests can use temp folders.

@@ -16,7 +16,7 @@ only_stack() {
   extra="$(diff "$1" "$2" | grep '^[<>]' | grep -v "^[<>] /stacks/$3\(/\|$\)" || true)"
   [ -z "$extra" ] || fail "folder changed outside stacks/$3: $extra"
 }
-run_help() { STACKS_DIR="$2" "$BIN" --help > "$W/$1" || fail "--help exited non-zero for $2"; }
+run_help() { STACKS_CLONE="$ROOT" STACKS_DIR="$2" "$BIN" --help > "$W/$1" || fail "--help exited non-zero for $2"; }
 
 bash "$HERE/make-stacks.sh" "$T/stacks" alpha beta gamma || fail "generator exited non-zero"
 
