@@ -13,6 +13,8 @@ esac
 
 ENV_FILE="${CORE_ENV:-/etc/stacks/core.env}"
 read -ra SUDO_CMD <<< "${CORE_SUDO-sudo}"
+# ST421: plan asks the default sudo with -n, so a password prompt cannot hang it.
+[ "$mode" = plan ] && [ "${SUDO_CMD[*]:-}" = sudo ] && SUDO_CMD=(sudo -n)
 root_run() { "${SUDO_CMD[@]}" "$@"; }
 
 [ -r "$ENV_FILE" ] || { echo "error: $ENV_FILE is missing; the installer blocks until it exists" >&2; exit 1; }
@@ -32,29 +34,32 @@ repo="$data/zone-repo"
 zone_dir="$data/zone"
 src="$repo/$file"
 dst="$zone_dir/$file"
+# The plan reads the core folder through root too, so with no cached sudo login it is one blocked line, not a guess.
+[ "$mode" = plan ] && [ "${SUDO_CMD[*]:-}" = "sudo -n" ] && ! root_run true 2> /dev/null && { echo "blocked: needs sudo to read $data"; exit 1; }
 
+# The core folder is owned by core and closed to other users, so every test of or read from a path under it runs as root.
 n=0
-if [ ! -e "$repo" ]; then
+if ! root_run test -e "$repo"; then
   if [ "$mode" = plan ]; then
     echo "would: clone $url to $repo"
     n=$((n + 1))
   elif root_run mkdir -p "$data" && root_run git clone --depth 1 --quiet "$url" "$repo" 2> /dev/null; then
     echo "done: clone $url to $repo"
     n=$((n + 1))
-  elif [ ! -e "$dst" ]; then
+  elif ! root_run test -e "$dst"; then
     echo "error: cannot clone $url and there is no zone copy at $dst" >&2
     exit 1
   fi
 fi
 
 # A clone that lacks the named zone file cannot be copied: say so, rather than pass silently.
-if [ -e "$repo" ] && [ ! -e "$src" ]; then
+if root_run test -e "$repo" && ! root_run test -e "$src"; then
   echo "error: $file is not in the clone at $repo; check CORE_ZONE_FILE" >&2
   exit 1
 fi
 
 # The copy follows the clone. In plan the clone is not made yet, so the copy is planned too.
-if { [ "$mode" = plan ] && [ ! -e "$repo" ]; } || { [ -e "$src" ] && ! cmp -s "$src" "$dst" 2> /dev/null; }; then
+if { [ "$mode" = plan ] && ! root_run test -e "$repo"; } || { root_run test -e "$src" && ! root_run cmp -s "$src" "$dst" 2> /dev/null; }; then
   if [ "$mode" = plan ]; then
     echo "would: copy $file to $zone_dir"
   else
@@ -63,14 +68,17 @@ if { [ "$mode" = plan ] && [ ! -e "$repo" ]; } || { [ -e "$src" ] && ! cmp -s "$
     root_run chown bind "$dst"
     # The zone's name is the $ORIGIN in its file, without the trailing dot.
     # shellcheck disable=SC2016
-    zone="$(awk '$1 == "$ORIGIN" { print $2; exit }' "$dst")"
+    zone="$(root_run awk '$1 == "$ORIGIN" { print $2; exit }' "$dst")"
     if [ -z "$zone" ]; then
       root_run rm -f "$dst"
       echo "error: $file has no \$ORIGIN line" >&2
       exit 1
     fi
-    # A zone that fails the check is removed, so BIND never serves it.
-    if ! named-checkzone "${zone%.}" "$dst" > /dev/null; then
+    # A zone that fails the check is removed, so BIND never serves it. On a fresh machine named-checkzone (bind9-utils) comes from
+    # 10-packages, which runs after this step: the copy stays, and 20-bind checks it before it writes BIND's config.
+    if ! command -v named-checkzone > /dev/null; then
+      echo "note: named-checkzone is not installed yet (bind9-utils, from 10-packages); 20-bind checks the copy"
+    elif ! root_run named-checkzone "${zone%.}" "$dst" > /dev/null; then
       root_run rm -f "$dst"
       exit 1
     fi

@@ -22,7 +22,7 @@ shift
 [ -z "${STUB_NO_LOGIN:-}" ] || { echo "sudo: a password is required" >&2; exit 1; }
 case "${1:-}" in
   true) exit 0 ;;
-  test | cmp | diff) exec "$@" ;;
+  test | cmp | diff | awk | named-checkzone) exec "$@" ;;
   ufw) echo "Status: active"; exit 0 ;;
 esac
 exit 1

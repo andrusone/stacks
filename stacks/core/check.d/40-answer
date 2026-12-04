@@ -9,6 +9,9 @@ ENV_FILE="${CORE_ENV:-/etc/stacks/core.env}"
 file="$(grep -E '^CORE_ZONE_FILE=' "$ENV_FILE" | tail -n 1 | cut -d= -f2- | tr -d '"' || true)"
 file="${file:-db.core.andrusonline.com}"
 
+SUDO="${CORE_SUDO-sudo}"
+root_run() { ${SUDO:+"$SUDO"} "$@"; }
+
 root="${CORE_ROOT:-}"
 fails=0
 for dir in data logs config backup; do
@@ -18,10 +21,12 @@ for dir in data logs config backup; do
   fi
 done
 
+# The core folder is closed to other users, so the reads of the zone run as root, as check.d/20-zone does.
 path="$root/svr/core/data/zone/$file"
 # shellcheck disable=SC2016
-origin="$(awk '$1 == "$ORIGIN" { print $2; exit }' "$path" 2> /dev/null || true)"
-read -r name addr < <(awk '{ sub(/;.*/, "") } { for (i = 2; i < NF; i++) if ($i == "A") { print $1, $(i + 1); exit } }' "$path" 2> /dev/null || true)
+origin="$(root_run awk '$1 == "$ORIGIN" { print $2; exit }' "$path" 2> /dev/null || true)"
+# shellcheck disable=SC2016
+read -r name addr < <(root_run awk '{ sub(/;.*/, "") } { for (i = 2; i < NF; i++) if ($i == "A") { print $1, $(i + 1); exit } }' "$path" 2> /dev/null || true)
 if [ -z "${addr:-}" ]; then
   echo "not ok: no A record in /svr/core/data/zone/$file"
   fails=$((fails + 1))
