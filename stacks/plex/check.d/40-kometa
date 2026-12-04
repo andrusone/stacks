@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 # PLEX-FR-07 (ST410): the Kometa venv's python is executable and kometa.yml exists. One "not ok:" line per failure and exit 1; nothing and exit 0 otherwise.
 # PLEX_ROOT (default empty) is the prefix of /opt and /svr, so tests use a temp folder.
+# PLEX_SUDO (default sudo, several words allowed, empty means none) runs both tests as root: install makes /svr/plex mode 750 owned by plex (ST430), so the caller cannot read kometa.yml.
 set -uo pipefail
 
 root="${PLEX_ROOT-}"
+read -r -a sudo_cmd <<< "${PLEX_SUDO-sudo}" || true
+as_root() { "${sudo_cmd[@]+"${sudo_cmd[@]}"}" "$@"; }
 fails=0
-if [ ! -x "$root/opt/plex/kometa/current/venv/bin/python" ]; then
+if ! as_root test -x "$root/opt/plex/kometa/current/venv/bin/python"; then
   echo "not ok: /opt/plex/kometa/current/venv/bin/python is not executable"
   fails=$((fails + 1))
 fi
-if [ ! -f "$root/svr/plex/config/kometa.yml" ]; then
+if ! as_root test -f "$root/svr/plex/config/kometa.yml"; then
   echo "not ok: /svr/plex/config/kometa.yml is missing"
   fails=$((fails + 1))
 fi
