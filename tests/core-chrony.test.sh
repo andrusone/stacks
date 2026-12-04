@@ -13,9 +13,11 @@ has() { grep -Fxq -- "$2" "$1" || fail "$1 lacks line: $2"; }
 
 # Nothing here may touch the real system: root commands run without sudo, the path is under the temp root, and systemctl is a stub that logs its calls.
 # The stub keeps chrony's state in $STUB_STATE (an enabled and an active marker): enable and start set them, is-enabled and is-active read them.
+# chronyc (ST459) prints $STUB_STATE/sources, which holds one selected source by default.
 export CORE_SUDO="" CORE_ROOT="$T/root" CORE_ENV="$T/core.env" STUB_CALLS="$T/calls" STUB_STATE="$T/state"
 export PATH="$T/bin:$PATH"
 mkdir -p "$T/bin" "$CORE_ROOT" "$STUB_STATE"
+printf '%s\n' '^* ntp.example.net 2 6 377 12 +1ms[+1ms] +/- 5ms' > "$STUB_STATE/sources"
 cat > "$T/bin/systemctl" <<'STUB'
 #!/usr/bin/env bash
 echo "systemctl $*" >> "$STUB_CALLS"
@@ -26,7 +28,9 @@ case "$*" in
   "start chrony" | "restart chrony") touch "$STUB_STATE/active" ;;
 esac
 STUB
-chmod +x "$T/bin/systemctl"
+# shellcheck disable=SC2016 # the $STUB_STATE is stub text, read when chronyc runs
+printf '%s\n' '#!/usr/bin/env bash' 'cat "$STUB_STATE/sources"' > "$T/bin/chronyc"
+chmod +x "$T/bin/systemctl" "$T/bin/chronyc"
 conf="$CORE_ROOT/etc/chrony/conf.d/core.conf"
 
 set_lan() { printf 'CORE_ROLE=primary\nCORE_LAN=%s\n' "$1" > "$CORE_ENV"; }
@@ -50,8 +54,7 @@ set_lan "192.0.2.0/24"
 : > "$STUB_CALLS"
 [ "$(bash "$STEP" apply | tail -n 1)" = "changes: 1" ] || fail "apply did not end changes: 1"
 has "$conf" 'allow 192.0.2.0/24'
-has "$conf" 'pool ntp.ubuntu.com iburst maxsources 4'
-[ "$(wc -l < "$conf")" -eq 2 ] || fail "core.conf does not hold exactly two lines"
+[ "$(wc -l < "$conf")" -eq 1 ] || fail "core.conf does not hold exactly one line (ST459: no pool line)"
 has "$STUB_CALLS" 'systemctl enable chrony'
 has "$STUB_CALLS" 'systemctl restart chrony'
 
@@ -90,6 +93,23 @@ grep -Fq 'systemctl enable chrony' "$STUB_CALLS" && fail "apply enabled chrony a
 [ "$(bash "$STEP" apply | tail -n 1)" = "changes: 0" ] || fail "enabled and active did not end changes: 0"
 [ "$(bash "$STEP" plan | tail -n 1)" = "changes: 0" ] || fail "plan with chrony enabled and active did not end changes: 0"
 grep -Eq 'systemctl (enable|start|restart)' "$STUB_CALLS" && fail "a file right with chrony on called a service change"
+
+# (8) ST459: chrony runs with no selected or combined source (^? is unreachable): plan says restart, apply restarts, one change.
+printf '%s\n' '^? 192.0.2.1 0 6 0 - +0ns[+0ns] +/- 0ns' > "$STUB_STATE/sources"
+: > "$STUB_CALLS"
+[ "$(bash "$STEP" plan)" = "$(printf 'would: restart chrony (no resolved source)\nchanges: 1')" ] || fail "plan with no resolved source is wrong"
+grep -Eq 'systemctl (enable|start|restart)' "$STUB_CALLS" && fail "plan restarted chrony"
+[ "$(bash "$STEP" apply)" = "$(printf 'done: restart chrony (no resolved source)\nchanges: 1')" ] || fail "apply with no resolved source is wrong"
+has "$STUB_CALLS" 'systemctl restart chrony'
+
+# (9) ST459: a combined source (+) is resolved: a rerun changes nothing and does not restart chrony.
+printf '%s\n' '^+ ntp.example.net 2 6 377 12 +1ms[+1ms] +/- 5ms' > "$STUB_STATE/sources"
+[ "$(bash "$STEP" apply | tail -n 1)" = "changes: 0" ] || fail "a combined source did not end changes: 0"
+
+# (10) ST459: a core.conf that still has the old pool line is rewritten without it: one counted change, and chrony restarts.
+printf 'allow 192.0.2.128/25\npool ntp.ubuntu.com iburst maxsources 4\n' > "$conf"
+[ "$(bash "$STEP" apply | tail -n 1)" = "changes: 1" ] || fail "apply with the old pool line did not end changes: 1"
+[ "$(cat "$conf")" = 'allow 192.0.2.128/25' ] || fail "the old pool line was not removed"
 
 [ "$(wc -l < "$STEP")" -le 120 ] || fail "40-chrony is over 120 lines"
 

@@ -12,7 +12,7 @@ trap 'rm -rf "$T"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # Nothing here may touch the real system: CORE_ROOT points into the temp folder and the tools are stubs.
-export STUB_DIR="$T" CORE_ENV="$T/core.env" CORE_ROOT="$T/root" CORE_SUDO=""
+export STUB_DIR="$T" CORE_ENV="$T/core.env" CORE_ROOT="$T/root" CORE_SUDO="" CORE_CHECK_WAIT=10
 mkdir -p "$T/bin"
 ZONE_FILE=db.core.andrusonline.com
 ZONE_COPY="$T/root/svr/core/data/zone/$ZONE_FILE"
@@ -54,7 +54,14 @@ echo "zone $1/IN: loaded serial 1 OK"
 STUB
 # ufw prints $STUB_DIR/ufw_status, as ufw status verbose would.
 printf '%s\n' '#!/usr/bin/env bash' 'cat "$STUB_DIR/ufw_status"' > "$T/bin/ufw"
-chmod +x "$T/bin/dpkg-query" "$T/bin/systemctl" "$T/bin/dig" "$T/bin/named-checkzone" "$T/bin/ufw"
+# chronyc (ST459) prints chrony_sources from poll chrony_ready_at + 1 on; sleep records its wait and returns at once.
+cat > "$T/bin/chronyc" <<'STUB'
+#!/usr/bin/env bash
+n=$(($(cat "$STUB_DIR/chrony_polls" 2> /dev/null || echo 0) + 1)); echo "$n" > "$STUB_DIR/chrony_polls"
+[ "$n" -gt "$(cat "$STUB_DIR/chrony_ready_at" 2> /dev/null || echo 0)" ] && cat "$STUB_DIR/chrony_sources"
+STUB
+printf '%s\n' '#!/usr/bin/env bash' 'echo "sleep $*" >> "$STUB_DIR/calls"' > "$T/bin/sleep"
+chmod +x "$T/bin/dpkg-query" "$T/bin/systemctl" "$T/bin/dig" "$T/bin/named-checkzone" "$T/bin/ufw" "$T/bin/chronyc" "$T/bin/sleep"
 export PATH="$T/bin:$PATH"
 
 ZONE=$(printf '%s\n' '$ORIGIN core.andrusonline.com.' '$TTL 3600' \
@@ -66,6 +73,8 @@ BROKEN=$(printf '%s\n' '$ORIGIN core.andrusonline.com.' 'broken IN A not-an-addr
 healthy() {
   rm -rf "$T/root" "$T/installed" "$T/enabled" "$T/active" "$T/dig_answer" "$T/calls" "$CORE_ENV"
   : > "$T/calls"
+  rm -f "$T/chrony_polls" "$T/chrony_ready_at"
+  printf '%s\n' '^* ntp.example.net 2 6 377 12 +1ms[+1ms] +/- 5ms' > "$T/chrony_sources"
   printf '%s\n' bind9 bind9-utils unbound chrony > "$T/installed"
   printf '%s\n' named unbound chrony > "$T/enabled"
   printf '%s\n' named unbound chrony > "$T/active"
@@ -86,7 +95,7 @@ expect_fail() {
 }
 
 # (1) Each file is small, shellcheck-clean and executable.
-for f in 10-packages 20-zone 30-units 35-address 40-answer 50-firewall; do
+for f in 10-packages 20-zone 30-units 35-address 40-answer 45-chrony 50-firewall; do
   p="$CHECK/$f"
   [ -x "$p" ] || fail "$f is not executable"
   [ "$(wc -l < "$p")" -le 60 ] || fail "$f is over 60 lines"
@@ -94,7 +103,7 @@ for f in 10-packages 20-zone 30-units 35-address 40-answer 50-firewall; do
 done
 
 # (2) Healthy: each file prints nothing and exits 0.
-for f in 10-packages 20-zone 30-units 35-address 40-answer 50-firewall; do
+for f in 10-packages 20-zone 30-units 35-address 40-answer 45-chrony 50-firewall; do
   healthy
   run "$f"
   [ "$rc" -eq 0 ] && [ -z "$out" ] || fail "$f on a healthy machine: rc $rc, output '$out'"
@@ -204,5 +213,12 @@ expect_fail "default allow" "not ok: ufw default is not deny incoming"
 printf '%s\n' '#!/usr/bin/env bash' 'echo "sudo: a password is required" >&2; exit 1' > "$T/bin/needpw"; chmod +x "$T/bin/needpw"
 healthy; CORE_SUDO="$T/bin/needpw" run 50-firewall
 [ "$rc" -eq 0 ] && [ "$out" = "note: ufw not checked, needs sudo" ] || fail "sudo asks for a password: rc $rc, output '$out'"
+
+# (12) 45-chrony (ST459): a source on the third poll passes; none in the wait is one line and exit 1, after two 5-second waits.
+healthy; printf '%s\n' 2 > "$T/chrony_ready_at"; run 45-chrony
+[ "$rc" -eq 0 ] && [ -z "$out" ] && [ "$(cat "$T/chrony_polls")" -eq 3 ] || fail "source on the third poll: rc $rc, output '$out'"
+healthy; printf '%s\n' 99 > "$T/chrony_ready_at"; run 45-chrony
+expect_fail "no resolved source" "not ok: chrony has no resolved source: sudo systemctl restart chrony"
+[ "$(grep -c '^sleep 5$' "$T/calls")" -eq 2 ] || fail "no resolved source: expected two 5-second waits"
 
 echo "ok: core-check.test"

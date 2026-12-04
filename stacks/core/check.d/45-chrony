@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# CORE-FR-05 (ST459): chrony has a resolved source: `chronyc sources` lists one selected (*) or combined (+ or -). It polls every 5 seconds for
+# up to 120 seconds (CORE_CHECK_WAIT sets the wait, for tests). When none shows up it prints one line and exits 1; nothing and exit 0 otherwise.
+set -uo pipefail
+
+wait_s="${CORE_CHECK_WAIT:-120}"
+polls=$((wait_s / 5 + 1))
+
+i=1
+until grep -Eq '^\^[*+-]' <<< "$(chronyc sources 2> /dev/null || true)"; do
+  if [ "$i" -ge "$polls" ]; then
+    echo "not ok: chrony has no resolved source: sudo systemctl restart chrony"
+    exit 1
+  fi
+  i=$((i + 1))
+  sleep 5
+done

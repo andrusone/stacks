@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# CORE-FR-05 (ST400): writes /etc/chrony/conf.d/core.conf (allow CORE_LAN, one upstream pool) and enables and restarts chrony when the file changed;
-# when the file is already right, it enables or starts chrony if it is off (ST452).
+# CORE-FR-05 (ST400): writes /etc/chrony/conf.d/core.conf (allow CORE_LAN; the upstream pools come from Ubuntu's sources.d, ST459) and enables and
+# restarts chrony when the file changed; when the file is already right, it enables or starts chrony if it is off (ST452), and restarts it
+# when it runs but `chronyc sources` has no resolved source (ST459: a network that came up late is fixed by a rerun).
 # Usage: 40-chrony plan|apply. Prints one line per change and ends "changes: n". CORE_LAN is read from CORE_ENV
 # (default /etc/stacks/core.env) and refused with one line when it is not an IPv4 CIDR. Root commands go through CORE_SUDO
 # (default sudo, empty means none). CORE_ROOT (default empty) is the folder the path sits under, so tests use a temp folder.
@@ -28,7 +29,7 @@ if ! [[ "$lan" =~ $cidr ]]; then
 fi
 
 expected() {
-  printf 'allow %s\npool ntp.ubuntu.com iburst maxsources 4\n' "$lan"
+  printf 'allow %s\n' "$lan"
 }
 
 n=0
@@ -52,6 +53,10 @@ else
   fi
   if ! root_run systemctl is-active --quiet chrony; then
     if [ "$mode" = plan ]; then echo "would: start chrony"; else root_run systemctl start chrony; echo "done: start chrony"; fi
+    n=$((n + 1))
+  elif ! grep -Eq '^\^[*+-]' <<< "$(chronyc sources 2> /dev/null || true)"; then
+    # ST459: running with no selected or combined source (a network that came up late); a restart is one change.
+    if [ "$mode" = plan ]; then echo "would: restart chrony (no resolved source)"; else root_run systemctl restart chrony; echo "done: restart chrony (no resolved source)"; fi
     n=$((n + 1))
   fi
 fi
