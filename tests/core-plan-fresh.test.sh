@@ -63,4 +63,29 @@ for step in 20-bind 30-unbound; do
   grep -Fq 'no zone file' "$T/err" || fail "$step apply did not say no zone file"
 done
 
+# (4) ST456: an empty machine (CORE_ROOT with no files) and no named or unbound checker yet: the whole plan still exits 0 and ends with its change count.
+for tool in named-checkzone named-checkconf unbound-checkconf; do mv "$T/bin/$tool" "$T/bin/$tool.off"; done
+empty="$T/empty"; mkdir -p "$empty"
+out="$(CORE_ROOT="$empty" bash "$STEP" plan)" || fail "the empty-machine plan did not exit 0 with the checkers absent"
+[ "$(tail -n 1 <<< "$out")" = "changes: 20" ] || fail "the empty-machine plan does not end changes: 20 (got: $(tail -n 1 <<< "$out"))"
+for tool in named-checkzone named-checkconf unbound-checkconf; do mv "$T/bin/$tool.off" "$T/bin/$tool"; done
+
+# (5) ST456: a half-finished apply (the zone copied and its folders there, no package, so no named, unbound or ufw checker): the whole plan still exits 0, names each unchecked file, writes nothing and ends with its change count.
+half="$T/half"; mkdir -p "$half/svr/core/data/zone" "$half/etc/bind" "$half/etc/unbound/unbound.conf.d"
+cp "$T/src/$ZONE_FILE" "$half/svr/core/data/zone/$ZONE_FILE"
+for tool in named-checkzone named-checkconf unbound-checkconf ufw; do mv "$T/bin/$tool" "$T/bin/$tool.off"; done
+# The checkers and ufw may be installed on this host (ufw in /usr/sbin, the checkers in /usr/bin), so PATH is a farm of every other tool: they are absent, as on a fresh node.
+farm() { local d f n; mkdir -p "$T/farm"; for d in ${PATH//:/ }; do for f in "$d"/*; do n=${f##*/}; case " $* " in *" $n "*) continue ;; esac; if [ -x "$f" ] && [ ! -e "$T/farm/$n" ]; then ln -s "$f" "$T/farm/$n"; fi; done; done; }
+farm named-checkzone named-checkconf unbound-checkconf ufw
+# The installer creates the core user before the steps run (the Go installer's plan, not these steps), so the user exists here: getent answers for it.
+printf '#!/usr/bin/env bash\ncase "$*" in "passwd core") exit 0 ;; "group core") echo "core:x:990:" ;; *) exit 2 ;; esac\n' > "$T/bin/getent"
+chmod +x "$T/bin/getent"
+out="$(PATH="$T/bin:$T/farm" CORE_ROOT="$half" bash "$STEP" plan)" || fail "the half-finished plan did not exit 0 with the checkers absent"
+for note in 'note: named-checkzone is not installed yet' 'note: unbound-checkconf is not installed yet' 'note: ufw is not installed yet'; do
+  grep -Fq "$note" <<< "$out" || fail "the half-finished plan did not print: $note"
+done
+[ ! -e "$half/etc/bind/named.conf.options" ] && [ ! -e "$half/etc/unbound/unbound.conf.d/core.conf" ] || fail "the half-finished plan wrote a config file"
+[ "$(tail -n 1 <<< "$out")" = "changes: 20" ] || fail "the half-finished plan does not end changes: 20 (got: $(tail -n 1 <<< "$out"))"
+for tool in named-checkzone named-checkconf unbound-checkconf ufw; do mv "$T/bin/$tool.off" "$T/bin/$tool"; done
+
 echo "ok: core-plan-fresh.test"

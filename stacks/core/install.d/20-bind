@@ -42,15 +42,15 @@ if ! root_run test -r "$zone_copy"; then
   [ "$mode" = plan ] && [ -n "$(env_value CORE_ZONE_URL)" ] || { echo "error: no zone file at $zone_path; the 05-zone step copies it" >&2; exit 1; }
   early=("would: give $zone_copy to bind" 'would: add bind to group core' 'would: write /etc/bind/named.conf.options' 'would: write /etc/bind/named.conf.local')
   if [ "$apparmor_pending" -eq 1 ]; then early+=('would: apparmor: allow named to read the zone folder'); fi
-  printf '%s\n' "${early[@]}" 'would: restart named' "changes: $((${#early[@]} + 1))"
-  exit 0
+  printf '%s\n' "${early[@]}" 'would: restart named' "changes: $((${#early[@]} + 1))"; exit 0
 fi
 # shellcheck disable=SC2016
 origin="$(root_run awk '$1 == "$ORIGIN" { print $2; exit }' "$zone_copy")"
 [ -n "$origin" ] || { echo "error: $zone_path has no \$ORIGIN line" >&2; exit 1; }
 zone="${origin%.}"
-command -v named-checkzone > /dev/null || { echo "error: named-checkzone is missing (bind9-utils, from 10-packages)" >&2; exit 1; }
-root_run named-checkzone "$zone" "$zone_copy" > /dev/null || exit 1
+if command -v named-checkzone > /dev/null; then root_run named-checkzone "$zone" "$zone_copy" > /dev/null || exit 1
+elif [ "$mode" = plan ]; then echo "note: named-checkzone is not installed yet; the zone is checked after 10-packages"; else echo "error: named-checkzone is missing (bind9-utils, from 10-packages)" >&2; exit 1; fi
+if [ "$mode" = plan ] && ! command -v named-checkconf > /dev/null; then echo "note: named-checkconf is not installed yet; the config is checked after 10-packages"; fi
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT

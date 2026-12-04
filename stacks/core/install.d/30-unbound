@@ -63,7 +63,7 @@ stub-zone:
 	name: "$zone"
 	stub-addr: 127.0.0.1@5353
 EOF
-unbound-checkconf "$tmp/core.conf" > /dev/null || exit 1
+if command -v unbound-checkconf > /dev/null; then unbound-checkconf "$tmp/core.conf" > /dev/null || exit 1; elif [ "$mode" = plan ]; then echo "note: unbound-checkconf is not installed yet; the config is checked after 10-packages"; else echo "error: unbound-checkconf is missing (unbound, from 10-packages)" >&2; exit 1; fi
 # ST448: a failed start says why: the checker's view of the options, every listener on :53, and the journal's last 20 lines. ST454: start too.
 unbound_up() {
   root_run systemctl "$1" unbound && return 0

@@ -30,7 +30,10 @@ admin="$(env_value CORE_ADMIN)"
 [ -n "$admin" ] || { echo "error: CORE_ADMIN is not set in $ENV_FILE" >&2; exit 1; }
 
 [ "$mode" = plan ] && [ "$SUDO" = sudo ] && ! "$SUDO" -n true 2> /dev/null && { echo "blocked: needs sudo to read ufw status" >&2; exit 1; }
-status="$(root_run ufw status)"
+# ST456: 10-packages does not install ufw, so a plan on a fresh node notes it and names the rules it would add.
+if command -v ufw > /dev/null; then status="$(root_run ufw status)"
+elif [ "$mode" = plan ]; then echo "note: ufw is not installed yet; the rules are checked after 10-packages"; status=""
+else echo "error: ufw is missing; 10-packages does not install it" >&2; exit 1; fi
 
 n=0
 # ensure <port/proto> <source>: a rule is in place when ufw status lists the port and protocol ALLOW from the source.
