@@ -12,7 +12,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 has() { grep -Fxq -- "$2" "$1" || fail "$1 lacks line: $2"; }
 
 # (1) The folder: stack.toml fields, example.env with each key under a comment (CORE_ROLE and CORE_PEER commented out for MVP 1), executable steps of at most 40 lines.
-for line in 'name = "core"' 'user = "core"' 'version = "0.1.0"' 'units = ["named.service", "unbound.service", "chrony.service"]' 'ports = [53, 123]' 'nas_paths = []' 'env = ["CORE_ROLE", "CORE_PEER", "CORE_ZONE_URL", "CORE_LAN", "CORE_ADMIN"]'; do
+for line in 'name = "core"' 'user = "core"' 'version = "0.1.0"' 'units = ["named.service", "unbound.service", "chrony.service"]' 'ports = [53, 123]' 'nas_paths = []' 'env = ["CORE_ZONE_URL", "CORE_LAN", "CORE_ADMIN"]'; do
   has "$K/stack.toml" "$line"
 done
 grep -Eq '^meaning = ".+"' "$K/stack.toml" || fail "stack.toml lacks a meaning"
@@ -54,5 +54,18 @@ grep -Fxq 'broken step' "$T/bad" || fail "install did not print the failing step
 
 # (5) check: with an empty check.d/ it prints ok.
 [ "$(bash "$C/check")" = "ok" ] || fail "check with empty check.d did not print ok"
+
+# (6) ST461: an env file of only the three keys blocks nothing. 20-bind plans and applies in a temp root (root commands stubbed), writes allow-transfer none, and check names neither CORE_ROLE nor CORE_PEER.
+D="$T/three"; mkdir -p "$D/bin" "$D/install.d" "$D/root/svr/core/data/zone" "$D/root/etc/bind"
+cp "$K/install" "$K/check" "$D/"; cp -r "$K/check.d" "$D/"; cp "$K/install.d/20-bind" "$D/install.d/"
+for stub in named-checkzone named-checkconf systemctl chown usermod; do printf '#!/usr/bin/env bash\nexit 0\n' > "$D/bin/$stub"; chmod +x "$D/bin/$stub"; done
+printf '%s\n' 'CORE_ZONE_URL=/unused' 'CORE_LAN=10.10.0.0/16' 'CORE_ADMIN=10.10.0.9' > "$D/core.env"
+printf '%s\n' "\$ORIGIN core.andrusonline.com." '@ IN SOA ns1.core.andrusonline.com. h.core.andrusonline.com. 1 3600 900 604800 300' 'ns1 IN A 10.10.0.2' > "$D/root/svr/core/data/zone/db.core.andrusonline.com"
+export CORE_ENV="$D/core.env" CORE_ROOT="$D/root" CORE_SUDO="" PATH="$D/bin:$PATH"
+bash "$D/install" plan > /dev/null || fail "plan with only the three keys was blocked"
+bash "$D/install" apply > /dev/null || fail "apply with only the three keys was blocked"
+grep -Fq 'allow-transfer { none; };' "$D/root/etc/bind/named.conf.options" || fail "apply with no CORE_PEER did not allow transfers to none"
+bash "$D/check" > "$T/check.out" 2>&1 || true
+! grep -Eq 'CORE_ROLE|CORE_PEER|core.env is missing' "$T/check.out" || fail "check names a key that is not in the three-key file"
 
 echo "ok: core-stack.test"
