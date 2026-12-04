@@ -28,6 +28,11 @@ if [ "$n" -gt 0 ]; then
   if [ "$mode" = plan ]; then
     for pkg in "${missing[@]}"; do echo "would: install $pkg"; done
   else
+    # A stale package index (a fresh or snapshot-reverted VM) makes install fail with 404s: refresh it once first (ST455).
+    if ! root_run env DEBIAN_FRONTEND=noninteractive apt-get update > /dev/null 2>&1; then
+      echo "error: apt-get update failed" >&2
+      exit 1
+    fi
     # One apt-get for all the missing packages, non-interactive so no debconf prompt can hang the run.
     root_run env DEBIAN_FRONTEND=noninteractive apt-get install -y "${missing[@]}" > /dev/null
     for pkg in "${missing[@]}"; do echo "done: install $pkg"; done
