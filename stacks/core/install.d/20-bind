@@ -102,7 +102,8 @@ done
 if [ "$apparmor_pending" -eq 1 ]; then
   if [ "$mode" = plan ]; then echo 'would: apparmor: allow named to read the zone folder'; else
     root_run mkdir -p "$(dirname "$apparmor_local")"; printf '%s\n' '# stacks core: the zone folder' "$apparmor_line" | root_run tee -a "$apparmor_local" > /dev/null
-    root_run apparmor_parser -r "$apparmor_profile"; echo 'done: apparmor: allow named to read the zone folder'; fi
+    root_run apparmor_parser -r "$apparmor_profile" || { root_run sed -i '/^# stacks core: the zone folder$/d; /^\/svr\/core\/data\/zone\/\*\* r,$/d' "$apparmor_local"; echo "error: apparmor_parser -r failed; the zone line was taken back out of $apparmor_local" >&2; exit 1; }
+    echo 'done: apparmor: allow named to read the zone folder'; fi
   n=$((n + 1)); changed=1
 fi
 if [ "$changed" -eq 1 ]; then

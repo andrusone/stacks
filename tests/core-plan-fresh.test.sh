@@ -50,7 +50,7 @@ done
 [ "$(tail -n 1 <<< "$out")" = "changes: 21" ] || fail "plan does not end changes: 21 (got: $(tail -n 1 <<< "$out"))"
 
 # (2) The plan changes nothing: no file under the root, and no named, unbound or checkconf call.
-[ -z "$(find "$T/root" -mindepth 1 -not -path "$T/root/etc" -not -path "$T/root/etc/apparmor.d*")" ] || fail "plan created a file under the root"
+[ -z "$(find "$T/root" -mindepth 1 -not -path "$T/root/etc" -not -path "$T/root/etc/apparmor.d" -not -path "$T/root/etc/apparmor.d/usr.sbin.named")" ] || fail "plan created a file under the root"
 grep -q 'systemctl' "$T/calls" && fail "plan ran systemctl"
 grep -Eq '^(named|unbound)-checkconf' "$T/calls" && fail "plan ran a config check"
 

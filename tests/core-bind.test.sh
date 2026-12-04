@@ -35,10 +35,11 @@ cat > "$T/bin/named-checkconf" <<'STUB'
 echo "named-checkconf $*" >> "$STUB_DIR/calls"
 if [ -f "$STUB_DIR/checkconf_fail" ]; then echo "named-checkconf: stub error in named.conf.options" >&2; exit 1; fi
 STUB
-# ST450: apparmor_parser is a stub too, so no real profile is ever loaded; it logs its arguments.
+# ST450: apparmor_parser is a stub too, so no real profile is ever loaded; it logs its arguments and fails once when $STUB_DIR/parser_fail_once exists.
 cat > "$T/bin/apparmor_parser" <<'STUB'
 #!/usr/bin/env bash
 echo "apparmor_parser $*" >> "$STUB_DIR/calls"
+if [ -f "$STUB_DIR/parser_fail_once" ]; then rm -f "$STUB_DIR/parser_fail_once"; echo "apparmor_parser: stub failure" >&2; exit 1; fi
 STUB
 cat > "$T/bin/systemctl" <<'STUB'
 #!/usr/bin/env bash
@@ -83,7 +84,7 @@ BROKEN=$(printf '%s\n' '$ORIGIN core.andrusonline.com.' 'broken IN A not-an-addr
 step() { bash "$STEP" "$@"; }
 env_for() { printf 'CORE_PEER=%s\n' "$1" > "$CORE_ENV"; }
 put_zone() { mkdir -p "$(dirname "$ZONE_COPY")"; printf '%s\n' "$1" > "$ZONE_COPY"; }
-reset() { rm -rf "$T/root"; rm -f "$T/checkconf_fail" "$T/zone-owner" "$T/core-members"; : > "$T/calls"; put_zone "$1"; mkdir -p "$(dirname "$APP_PROFILE")"; : > "$APP_PROFILE"; }
+reset() { rm -rf "$T/root"; rm -f "$T/checkconf_fail" "$T/parser_fail_once" "$T/zone-owner" "$T/core-members"; : > "$T/calls"; put_zone "$1"; mkdir -p "$(dirname "$APP_PROFILE")"; : > "$APP_PROFILE"; }
 count() { grep -c "^$1" "$T/calls" || true; }
 
 # (1) The step is small, shellcheck-clean and rejects a bad or missing argument.
@@ -157,6 +158,12 @@ touch "$T/checkconf_fail"
 if step apply > /dev/null 2> "$T/err"; then fail "apply passed when named-checkconf failed"; fi
 grep -Fq 'named was not restarted' "$T/err" || fail "checkconf failure did not say named was not restarted"
 [ "$(count systemctl)" -eq 0 ] || fail "checkconf failure restarted named"
+
+# (6b) ST450: a failed AppArmor reload takes the zone line back out and does not restart named; the rerun appends the line and reloads once more.
+reset "$ZONE"; env_for 10.10.0.3; touch "$T/parser_fail_once"
+if step apply > /dev/null 2> "$T/err"; then fail "apply passed when apparmor_parser failed"; fi
+! grep -Fq 'zone' "$APP_LOCAL" 2> /dev/null && [ "$(count systemctl)" -eq 0 ] || fail "a failed reload left the zone line or restarted named"
+[ "$(step apply | tail -n 1)" = "changes: 2" ] && [ "$(count 'root apparmor_parser')" -eq 2 ] && [ "$(grep -Fxc '/svr/core/data/zone/** r,' "$APP_LOCAL")" -eq 1 ] && [ "$(count systemctl)" -eq 2 ] || fail "the rerun after a failed reload did not append, reload once and restart named"
 
 # (7) A missing zone copy or missing CORE_PEER is refused with one line, and nothing runs.
 reset "$ZONE"
