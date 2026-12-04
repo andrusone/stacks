@@ -33,7 +33,7 @@ The other eight steps make no root call in plan: core 05-zone, 10-packages, 20-b
 
 ## After: the check
 
-- `tests/dryrun-no-sudo.test.sh` (71 lines): for each stack, `install plan` with the stub on `PATH` and every `*_SUDO` unset. Passes when every recorded call starts with `-n`, nothing prints `password` or a stub line, and `sudo -n true` succeeds. Then with `STUB_PASSWORD=1` (no cached login), each stack's plan must print a `blocked: needs sudo to read` line, exit non-zero, and print no password text. Result: `PASS: dryrun-no-sudo`.
+- `tests/dryrun-no-sudo.test.sh` (71 lines): for each stack, `install plan` with the stub on `PATH` and every `*_SUDO` unset. Passes when every recorded call starts with `-n`, nothing prints `password` or a stub line, and `sudo -n true` succeeds. Then with `STUB_NO_LOGIN=1` (no cached login), each stack's plan must print a `blocked: needs sudo to read` line, exit non-zero, and print no password text. Result: `PASS: dryrun-no-sudo`.
 - Against the unmodified steps the same test fails on the first `ufw status` without `-n` (`core`), which is the baseline above.
 - Per-step inventory after the change: every root call in plan starts with `-n`; `without -n` is 0 for all 11 steps.
 - Blocked example (qbt/40-firewall, sudo that refuses): `blocked: needs sudo to read ufw status`, exit 1.
@@ -46,4 +46,3 @@ The other eight steps make no root call in plan: core 05-zone, 10-packages, 20-b
 - A read that needs root but is readable without it still goes through `sudo -n`. The blocked line is what the story allows instead of a plain read.
 - The probe means a plan on a machine with no cached login stops at the first root read of that step, not at each read. Its later reads are not listed.
 - `tests/dryrun-no-sudo.test.sh` is not wired into `mise run check`: `mise.toml` is not in this story's Touches. Run it with `bash tests/dryrun-no-sudo.test.sh`.
-- ST420 (the installer takes every location from its folder) is `blocked` and its result is not on `main`. This story does not touch its files.

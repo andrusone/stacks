@@ -12,14 +12,14 @@ trap 'rm -rf "$T"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # The stub sudo records each call. Without -n it fails, as a real sudo would prompt. With -n it runs only true (a cached login)
-# and the reads a plan makes inside the temp folder. STUB_PASSWORD set means no cached login: it refuses as sudo -n does.
+# and the reads a plan makes inside the temp folder. STUB_NO_LOGIN set means no cached login: it refuses as sudo -n does.
 mkdir -p "$T/bin"
 cat > "$T/bin/sudo" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >> "$STUB_DIR/calls"
 [ "${1:-}" = -n ] || { echo "stub sudo: called without -n: $*" >&2; exit 1; }
 shift
-[ -z "${STUB_PASSWORD:-}" ] || { echo "sudo: a password is required" >&2; exit 1; }
+[ -z "${STUB_NO_LOGIN:-}" ] || { echo "sudo: a password is required" >&2; exit 1; }
 case "${1:-}" in
   true) exit 0 ;;
   test | cmp | diff) exec "$@" ;;
@@ -62,7 +62,7 @@ for stack in core monitor plex qbt; do
   [ -s "$T/$stack/calls" ] || fail "$stack plan made no sudo call, so the test proves nothing"
   case "$out" in *"stub sudo"* | *[Pp]assword*) fail "$stack plan printed a prompt or stub failure: $out" ;; esac
 
-  STUB_PASSWORD=1 run_plan "$stack"
+  STUB_NO_LOGIN=1 run_plan "$stack"
   [ "$rc" -ne 0 ] || fail "$stack plan with no cached sudo exited 0"
   printf '%s\n' "$out" | grep -q '^blocked: needs sudo to read ' || fail "$stack plan with no cached sudo printed no blocked: line"
   case "$out" in *[Pp]assword*) fail "$stack plan with no cached sudo printed password text: $out" ;; esac
