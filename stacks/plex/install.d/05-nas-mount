@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# PLEX-FR-01 (ST432): the plex stack's first install step. Usage: 05-nas-mount plan|apply
+# Every nas_paths folder (stack.toml; only /nas/plex if that file cannot be read or lists none) must be a mounted folder whose
+# files PLEX_SUDO can list. An automount that is stopped counts as not mounted. If one is not, print one blocked line and exit 1
+# before any other step changes anything; else print "changes: 0". PLEX_ROOT (default empty) is the folder the paths sit under,
+# so tests use a temp folder. plan asks the default sudo with -n, so a missing login is one line and never a password prompt.
+set -euo pipefail
+
+case "${1:-}" in
+  plan | apply) mode="$1" ;;
+  *) echo "error: 05-nas-mount takes plan or apply" >&2; exit 1 ;;
+esac
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+root="${PLEX_ROOT-}"
+read -ra sudo_words <<< "${PLEX_SUDO-sudo}"
+root_run() {
+  if [ "$mode" = plan ] && [ "${sudo_words[0]:-}" = sudo ]; then
+    "${sudo_words[@]}" -n "$@"
+  else
+    "${sudo_words[@]+"${sudo_words[@]}"}" "$@"
+  fi
+}
+root_run true 2> /dev/null || { echo "blocked: sudo would not run to check the NAS mounts: run sudo -v, then rerun"; exit 1; }
+
+paths=()
+toml="$HERE/../stack.toml"
+if [ -r "$toml" ]; then
+  while IFS= read -r p; do paths+=("$p"); done < <(sed -n 's/^nas_paths *= *\[\(.*\)\].*/\1/p' "$toml" | grep -o '"[^"]*"' | tr -d '"')
+fi
+[ "${#paths[@]}" -gt 0 ] || paths=(/nas/plex)
+
+for p in "${paths[@]}"; do
+  path="$root$p"
+  if ! root_run mountpoint -q "$path" 2> /dev/null || ! root_run ls -A "$path" > /dev/null 2>&1; then
+    echo "blocked: $path is not mounted: mount the media share there (see the Try it), then rerun"
+    exit 1
+  fi
+done
+echo "changes: 0"
