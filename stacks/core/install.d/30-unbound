@@ -59,6 +59,7 @@ server:
 	interface: $addr
 	port: 53
 	do-ip6: no
+	do-not-query-localhost: no
 	access-control: $lan allow
 	access-control: 127.0.0.0/8 allow
 	access-control: 0.0.0.0/0 refuse
