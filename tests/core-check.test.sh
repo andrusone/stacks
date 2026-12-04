@@ -160,4 +160,16 @@ healthy
 run 40-answer
 grep -Fxq 'dig +short @127.0.0.1 ns1.core.andrusonline.com.' "$T/calls" || fail "40-answer did not ask 127.0.0.1 for the first A record's full name"
 
+# (7) 40-answer on a closed core folder: the folder is mode 000 for this user, as /svr/core is for core on the host. rootcmd (standing in
+# for sudo) opens it only while its command runs. The zone is there, so a read without root would say "no A record" for a correct zone.
+healthy
+chmod 000 "$T/root/svr/core/data"
+printf '%s\n' '#!/usr/bin/env bash' 'chmod u+rwx "$STUB_DIR/root/svr/core/data" 2> /dev/null; "$@"; rc=$?; chmod 000 "$STUB_DIR/root/svr/core/data" 2> /dev/null; exit $rc' > "$T/bin/rootcmd"
+chmod +x "$T/bin/rootcmd"
+export CORE_SUDO="$T/bin/rootcmd"
+run 40-answer
+export CORE_SUDO=""
+chmod u+rwx "$T/root/svr/core/data"
+[ "$rc" -eq 0 ] && [ -z "$out" ] || fail "closed core folder, zone read through root: rc $rc, output '$out'"
+
 echo "ok: core-check.test"
