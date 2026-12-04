@@ -14,7 +14,8 @@ esac
 
 ENV_FILE="${CORE_ENV:-/etc/stacks/core.env}"
 SUDO="${CORE_SUDO-sudo}"
-root_run() { ${SUDO:+"$SUDO"} "$@"; }
+sudo_n=; [ "$mode" = plan ] && [ "$SUDO" = sudo ] && sudo_n=-n  # ST421: plan asks the default sudo with -n
+root_run() { if [ -n "$sudo_n" ]; then "$SUDO" -n "$@"; else ${SUDO:+"$SUDO"} "$@"; fi; }
 
 [ -r "$ENV_FILE" ] || { echo "error: $ENV_FILE is missing; the installer blocks until it exists" >&2; exit 1; }
 env_value() {
@@ -40,13 +41,13 @@ fi
 root="${CORE_ROOT:-}"
 zone_path="/svr/core/data/zone/$file"
 # In plan, 05-zone has not copied the zone yet: when the env names a zone origin, both lines are would: lines.
-if [ ! -r "$root$zone_path" ]; then
+if ! root_run test -r "$root$zone_path"; then
   [ "$mode" = plan ] && [ -n "$(env_value CORE_ZONE_URL)" ] || { echo "error: no zone file at $zone_path; the 05-zone step copies it" >&2; exit 1; }
   printf '%s\n' 'would: write /etc/unbound/unbound.conf.d/core.conf' 'would: restart unbound' 'changes: 2'
   exit 0
 fi
 # shellcheck disable=SC2016
-origin="$(awk '$1 == "$ORIGIN" { print $2; exit }' "$root$zone_path")"
+origin="$(root_run awk '$1 == "$ORIGIN" { print $2; exit }' "$root$zone_path")"
 [ -n "$origin" ] || { echo "error: $zone_path has no \$ORIGIN line" >&2; exit 1; }
 zone="${origin%.}"
 

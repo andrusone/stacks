@@ -13,7 +13,8 @@ esac
 
 ENV_FILE="${CORE_ENV:-/etc/stacks/core.env}"
 SUDO="${CORE_SUDO-sudo}"
-root_run() { ${SUDO:+"$SUDO"} "$@"; }
+sudo_n=; [ "$mode" = plan ] && [ "$SUDO" = sudo ] && sudo_n=-n  # ST421: plan asks the default sudo with -n
+root_run() { if [ -n "$sudo_n" ]; then "$SUDO" -n "$@"; else ${SUDO:+"$SUDO"} "$@"; fi; }
 
 [ -r "$ENV_FILE" ] || { echo "error: $ENV_FILE is missing; the installer blocks until it exists" >&2; exit 1; }
 env_value() {

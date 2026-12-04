@@ -12,7 +12,7 @@ trap 'rm -rf "$T"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # Nothing here may touch the real system: CORE_ROOT points into the temp folder and the tools are stubs.
-export STUB_DIR="$T" CORE_ENV="$T/core.env" CORE_ROOT="$T/root"
+export STUB_DIR="$T" CORE_ENV="$T/core.env" CORE_ROOT="$T/root" CORE_SUDO=""
 mkdir -p "$T/bin"
 ZONE_FILE=db.core.andrusonline.com
 ZONE_COPY="$T/root/svr/core/data/zone/$ZONE_FILE"

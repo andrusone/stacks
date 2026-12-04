@@ -8,15 +8,19 @@ ENV_FILE="${CORE_ENV:-/etc/stacks/core.env}"
 file="$(grep -E '^CORE_ZONE_FILE=' "$ENV_FILE" | tail -n 1 | cut -d= -f2- | tr -d '"' || true)"
 file="${file:-db.core.andrusonline.com}"
 
+SUDO="${CORE_SUDO-sudo}"
+root_run() { ${SUDO:+"$SUDO"} "$@"; }
+
+# The core folder is owned by core and closed to other users, so the reads of the copy run as root, as the install steps do.
 path="${CORE_ROOT:-}/svr/core/data/zone/$file"
-if [ ! -r "$path" ]; then
+if ! root_run test -r "$path"; then
   echo "not ok: no zone copy at /svr/core/data/zone/$file"
   exit 1
 fi
 # shellcheck disable=SC2016
-zone="$(awk '$1 == "$ORIGIN" { print $2; exit }' "$path")"
+zone="$(root_run awk '$1 == "$ORIGIN" { print $2; exit }' "$path")"
 zone="${zone%.}"
-if [ -z "$zone" ] || ! named-checkzone "$zone" "$path" > /dev/null 2>&1; then
+if [ -z "$zone" ] || ! root_run named-checkzone "$zone" "$path" > /dev/null 2>&1; then
   echo "not ok: named-checkzone fails on /svr/core/data/zone/$file"
   exit 1
 fi
