@@ -17,9 +17,32 @@ printf '%s\n' '#!/usr/bin/env bash' 'echo "chown $*" >> "$STUB_LOG"' > "$S/chown
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-# (1) The copy is the owner's file as of 2026-11-29.
-want_hash='43494e45d7ea3d9faef582e8e6ccee88bf88a25887e29aa2741e8f4dac14aebd'
+# (1) The copy is the owner's file as of 2026-12-04 (ST474 version 3; the prototype is PRO001's file, see SPEC-monitor.md).
+want_hash='1b700aa0daced6a945fdd7d140325e9cea74819c3dcc21eab60bc1029534b0f2'
 [ "$(sha256sum "$M/config.yaml" | cut -d' ' -f1)" = "$want_hash" ] || fail "config.yaml hash differs from the owner's file"
+
+# (1a) ST474: no Forgejo suite; one Omada network suite holding every old Omada address; the Gatus probe is loopback;
+# endpoint names are unique within each group; every alias used is defined. No gatus binary runs here, so this is structure only.
+CFG="$M/config.yaml"
+grep -Eq '^ *- ?\{?name: Forgejo|^  - name: Forgejo' "$CFG" && fail "a Forgejo suite is still in config.yaml"
+[ "$(grep -c '^  - name: Omada network$' "$CFG")" = 1 ] || fail "want exactly one Omada network suite"
+omada="$(awk '/^  - name: /{on = ($0 == "  - name: Omada network")} on' "$CFG")"
+for n in 1 2 3 4; do
+  printf '%s\n' "$omada" | grep -Fq "10.10.8.$n" || fail "the Omada network suite does not hold 10.10.8.$n"
+done
+grep -Fq 'url: http://127.0.0.1:8080/health' "$CFG" || fail "the Gatus suite does not probe 127.0.0.1:8080/health"
+grep -Fq '10.10.20.29' "$CFG" && fail "the Gatus suite still probes 10.10.20.29"
+dups="$(awk '
+  /^    group: / { g = substr($0, 12) }
+  /^      - [{]?name: / { n = $0; sub(/^      - [{]?name: /, "", n); sub(/[,}].*$/, "", n); sub(/ +$/, "", n); k = g "|" n; if (k in seen) print k; seen[k] = 1 }
+' "$CFG")"
+[ -z "$dups" ] || fail "endpoint names repeat within a group: $dups"
+suites="$(grep -c '^  - name: ' "$CFG")"
+[ "$suites" = "$(grep -c '^    group: ' "$CFG")" ] && [ "$suites" = "$(grep -c '^    endpoints:' "$CFG")" ] || fail "a suite lacks its group or endpoints"
+for a in $(grep -oE '(: |, )[*][a-z]+' "$CFG" | sed -E 's/^(: |, )[*]//' | sort -u); do
+  grep -Fq "&$a " "$CFG" || fail "alias *$a is used but not defined"
+done
+echo "ok config structure: no Forgejo, one Omada network suite, loopback Gatus, unique names, aliases defined"
 
 # (2) plan on an empty folder: two files would be written, nothing is.
 out="$(bash "$STEP" plan)"

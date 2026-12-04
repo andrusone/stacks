@@ -23,6 +23,22 @@ The stack's own layout (not an installer contract): its `install` step runs the 
 | MON-FR-07 | MVP 1 | **The stack's `check` step tells the truth.** It fails with one line each when the binary link, the unit (enabled and active), the two config files or the listener on 8080 is not as above, and prints `ok` otherwise, so `setup-stacks.sh --check` reports the monitor `ok` or `not ok` correctly. | MVP 1: tests with each part missing in turn (a temporary root); on a test VM, `setup-stacks.sh --check` reports `monitor: ok`. |
 | MON-NFR-01 | MVP 1 | **Small and plain.** Each step file is at most 120 lines, `install` and `check` at most 40 each, all shellcheck-clean; no change to `setup-stacks.sh`, `cmd/`, `internal/` or any other stack. | MVP 1: `mise run check` is green; a test greps the monitor folder for forbidden names. |
 
+## Suites
+
+The checks in `stacks/monitor/config.yaml` (version 3, 2026-12-04, ST474), by group. Gatus keys an endpoint as group and name, so names are unique within a group.
+
+| Group | Suite | Probes |
+|---|---|---|
+| Physical appliances | Omada network | mpno01 gateway, mpno02 switch, mpno03 OC200 controller, mpno04 AP: reachability, management, listeners (one suite, device-prefixed names) |
+| Physical appliances | mpsx01 - TrueNAS | the NAS: reachability, management, shell, shares, iSCSI |
+| Physical appliances | mpcx01 - Proxmox | the hypervisor: reachability, API, shell, SPICE |
+| Applications | Gatus | `http://127.0.0.1:8080/health` on the monitor's own host, so it is green wherever the monitor runs |
+| Core services | vpnx01 - DNS and time, vpnx02 - DNS and time | the two resolvers: TCP fallback, public lookup, internal zone answer |
+| Applications | Plex and media storage | Plex identity, SMB share |
+| Applications | Downloads and automation | qBittorrent, Prowlarr, Sonarr, Radarr |
+
+The Forgejo suites were removed (ST474) at the owner's request: the OC21 friction row says they were red for good.
+
 ## Homelab scope
 
 Safe shortcuts for a two-person homelab: one VM, one Gatus, no alerts and no outside heartbeat at MVP 1 (the page is the product), no backup or restore until MVP 3 and 4, a build from source with our own checksum pin because the vendor offers none, targets written by hand in the owner's file, LAN-only access with no login on the page, history in the local SQLite file and nothing kept long. Never skipped: Gatus runs as `monitor` and never as root, with `CAP_NET_RAW` as its only capability; the pinned tarball is refused if its checksum differs; the owner's checks file is copied unchanged and never rewritten; a rerun changes nothing; nothing is mounted or formatted; the installer asks for no secret and none is in git.
