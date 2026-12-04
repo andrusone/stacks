@@ -12,12 +12,19 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 has() { grep -Fxq -- "$2" "$1" || fail "$1 lacks line: $2"; }
 
 # Nothing here may touch the real system: root commands run without sudo, the path is under the temp root, and systemctl is a stub that logs its calls.
-export CORE_SUDO="" CORE_ROOT="$T/root" CORE_ENV="$T/core.env" STUB_CALLS="$T/calls"
+# The stub keeps chrony's state in $STUB_STATE (an enabled and an active marker): enable and start set them, is-enabled and is-active read them.
+export CORE_SUDO="" CORE_ROOT="$T/root" CORE_ENV="$T/core.env" STUB_CALLS="$T/calls" STUB_STATE="$T/state"
 export PATH="$T/bin:$PATH"
-mkdir -p "$T/bin" "$CORE_ROOT"
+mkdir -p "$T/bin" "$CORE_ROOT" "$STUB_STATE"
 cat > "$T/bin/systemctl" <<'STUB'
 #!/usr/bin/env bash
 echo "systemctl $*" >> "$STUB_CALLS"
+case "$*" in
+  "is-enabled --quiet chrony") [ -e "$STUB_STATE/enabled" ] ;;
+  "is-active --quiet chrony") [ -e "$STUB_STATE/active" ] ;;
+  "enable chrony") touch "$STUB_STATE/enabled" ;;
+  "start chrony" | "restart chrony") touch "$STUB_STATE/active" ;;
+esac
 STUB
 chmod +x "$T/bin/systemctl"
 conf="$CORE_ROOT/etc/chrony/conf.d/core.conf"
@@ -52,7 +59,7 @@ has "$STUB_CALLS" 'systemctl restart chrony'
 : > "$STUB_CALLS"
 [ "$(bash "$STEP" apply | tail -n 1)" = "changes: 0" ] || fail "rerun did not end changes: 0"
 [ "$(bash "$STEP" plan | tail -n 1)" = "changes: 0" ] || fail "plan after apply did not end changes: 0"
-[ ! -s "$STUB_CALLS" ] || fail "a rerun called systemctl"
+grep -Eq 'systemctl (enable|start|restart)' "$STUB_CALLS" && fail "a rerun changed the chrony service"
 
 # (4) A changed CORE_LAN rewrites the file and restarts chrony.
 set_lan "192.0.2.128/25"
@@ -60,6 +67,29 @@ set_lan "192.0.2.128/25"
 [ "$(bash "$STEP" apply | tail -n 1)" = "changes: 1" ] || fail "a changed CORE_LAN did not end changes: 1"
 has "$conf" 'allow 192.0.2.128/25'
 has "$STUB_CALLS" 'systemctl restart chrony'
+
+# (5) ST452: the file is right and chrony is off (disabled and inactive): plan says both, apply enables and starts it, two changes.
+rm -f "$STUB_STATE/enabled" "$STUB_STATE/active"
+: > "$STUB_CALLS"
+[ "$(bash "$STEP" plan)" = "$(printf 'would: enable chrony\nwould: start chrony\nchanges: 2')" ] || fail "plan with the file right and chrony off is wrong"
+grep -Eq 'systemctl (enable|start|restart)' "$STUB_CALLS" && fail "plan changed the chrony service"
+[ "$(bash "$STEP" apply)" = "$(printf 'done: enable chrony\ndone: start chrony\nchanges: 2')" ] || fail "apply with the file right and chrony off is wrong"
+has "$STUB_CALLS" 'systemctl enable chrony'
+has "$STUB_CALLS" 'systemctl start chrony'
+[ -e "$STUB_STATE/enabled" ] && [ -e "$STUB_STATE/active" ] || fail "chrony is not enabled and active after apply"
+
+# (6) ST452: the file is right and chrony is enabled but inactive: one change, a start.
+rm -f "$STUB_STATE/active"
+: > "$STUB_CALLS"
+[ "$(bash "$STEP" apply | tail -n 1)" = "changes: 1" ] || fail "enabled but inactive did not end changes: 1"
+has "$STUB_CALLS" 'systemctl start chrony'
+grep -Fq 'systemctl enable chrony' "$STUB_CALLS" && fail "apply enabled chrony again"
+
+# (7) ST452: the file is right and chrony is enabled and active: no change, no service call, and a rerun is the same.
+: > "$STUB_CALLS"
+[ "$(bash "$STEP" apply | tail -n 1)" = "changes: 0" ] || fail "enabled and active did not end changes: 0"
+[ "$(bash "$STEP" plan | tail -n 1)" = "changes: 0" ] || fail "plan with chrony enabled and active did not end changes: 0"
+grep -Eq 'systemctl (enable|start|restart)' "$STUB_CALLS" && fail "a file right with chrony on called a service change"
 
 [ "$(wc -l < "$STEP")" -le 120 ] || fail "40-chrony is over 120 lines"
 
