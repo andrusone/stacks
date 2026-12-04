@@ -30,13 +30,19 @@ STUB
 for checker in named-checkzone unbound-checkconf; do
   printf '#!/usr/bin/env bash\nexit 0\n' > "$T/bin/$checker"
 done
-chmod +x "$T/bin/sudo" "$T/bin/named-checkzone" "$T/bin/unbound-checkconf"
+# The stub mountpoint says only plex's /nas/plex under the temp root is a mount point (ST432: plex's first step checks it).
+cat > "$T/bin/mountpoint" <<'STUB'
+#!/usr/bin/env bash
+[ "${1:-}" = -q ] && shift
+[ "${1:-}" = "$STUB_DIR/root/nas/plex" ]
+STUB
+chmod +x "$T/bin/sudo" "$T/bin/mountpoint" "$T/bin/named-checkzone" "$T/bin/unbound-checkconf"
 export PATH="$T/bin:$PATH"
 
 # setup <stack>: the stack's example env, a zone copy for core's 20-bind, and an empty calls file.
 setup() {
   local d="$T/$1"
-  mkdir -p "$d/root/svr/core/data/zone" "$d/src"
+  mkdir -p "$d/root/svr/core/data/zone" "$d/root/nas/plex" "$d/src"
   cp "$ROOT/stacks/$1/example.env" "$d/stack.env"
   printf '$ORIGIN andrusonline.com.\n' > "$d/root/svr/core/data/zone/db.core.andrusonline.com"
   : > "$d/calls"

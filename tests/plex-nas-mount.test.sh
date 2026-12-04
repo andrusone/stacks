@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # the stub scripts are written literally: their $ belong to the stubs, not to this file
-# PLEX-FR-01 (ST432): the plex stack's install step 05-nas-mount, with a temp root, a stub mountpoint, a logging sudo, and stubs for later steps.
+# PLEX-FR-01 (ST432): the plex stack's install step 05-nas-mount, with a temp root, a stub mountpoint, a sudo that logs any call, and stubs for later steps.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -49,7 +49,6 @@ mkdir -p "$T/bare/install.d"; cp "$STEP" "$T/bare/install.d/"
 run bash "$T/bare/install.d/05-nas-mount" plan
 [ "$OUT" = "$BLOCKED" ] || fail "no stack.toml: $OUT"
 
-# (6) Sudo cannot run: one sudo line, not a false "not mounted".
-run env PLEX_SUDO=false bash "$STEP" plan
-[ "$RC" = 1 ] && [[ "$OUT" == "blocked: sudo would not run"* ]] || fail "no sudo: exit $RC: $OUT"
+# (6) The step asks for no sudo in any case above: the logging sudo stub never ran.
+[ ! -s "$T/calls" ] || fail "the step called sudo: $(cat "$T/calls")"
 echo "ok: plex-nas-mount"
