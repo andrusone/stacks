@@ -32,17 +32,18 @@ zone_path="/svr/core/data/zone/$file"
 zone_copy="$root$zone_path"
 bind_dir="$root/etc/bind"
 # In plan, 05-zone has not copied the zone yet: when the env names a zone origin, both files and the restart are would: lines.
-if [ ! -r "$zone_copy" ]; then
+# The core folder is owned by core and closed to other users, so the reads of the zone copy run as root too.
+if ! root_run test -r "$zone_copy"; then
   [ "$mode" = plan ] && [ -n "$(env_value CORE_ZONE_URL)" ] || { echo "error: no zone file at $zone_path; the 05-zone step copies it" >&2; exit 1; }
   printf '%s\n' 'would: write /etc/bind/named.conf.options' 'would: write /etc/bind/named.conf.local' 'would: restart named' 'changes: 3'
   exit 0
 fi
 # shellcheck disable=SC2016
-origin="$(awk '$1 == "$ORIGIN" { print $2; exit }' "$zone_copy")"
+origin="$(root_run awk '$1 == "$ORIGIN" { print $2; exit }' "$zone_copy")"
 [ -n "$origin" ] || { echo "error: $zone_path has no \$ORIGIN line" >&2; exit 1; }
 zone="${origin%.}"
 command -v named-checkzone > /dev/null || { echo "error: named-checkzone is missing (bind9-utils, from 10-packages)" >&2; exit 1; }
-named-checkzone "$zone" "$zone_copy" > /dev/null || exit 1
+root_run named-checkzone "$zone" "$zone_copy" > /dev/null || exit 1
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT

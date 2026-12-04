@@ -33,8 +33,9 @@ zone_dir="$data/zone"
 src="$repo/$file"
 dst="$zone_dir/$file"
 
+# The core folder is owned by core and closed to other users, so every test of or read from a path under it runs as root.
 n=0
-if [ ! -e "$repo" ]; then
+if ! root_run test -e "$repo"; then
   if [ "$mode" = plan ]; then
     echo "would: clone $url to $repo"
     n=$((n + 1))
@@ -48,13 +49,13 @@ if [ ! -e "$repo" ]; then
 fi
 
 # A clone that lacks the named zone file cannot be copied: say so, rather than pass silently.
-if [ -e "$repo" ] && [ ! -e "$src" ]; then
+if root_run test -e "$repo" && ! root_run test -e "$src"; then
   echo "error: $file is not in the clone at $repo; check CORE_ZONE_FILE" >&2
   exit 1
 fi
 
 # The copy follows the clone. In plan the clone is not made yet, so the copy is planned too.
-if { [ "$mode" = plan ] && [ ! -e "$repo" ]; } || { [ -e "$src" ] && ! cmp -s "$src" "$dst" 2> /dev/null; }; then
+if { [ "$mode" = plan ] && ! root_run test -e "$repo"; } || { root_run test -e "$src" && ! root_run cmp -s "$src" "$dst" 2> /dev/null; }; then
   if [ "$mode" = plan ]; then
     echo "would: copy $file to $zone_dir"
   else
@@ -63,7 +64,7 @@ if { [ "$mode" = plan ] && [ ! -e "$repo" ]; } || { [ -e "$src" ] && ! cmp -s "$
     root_run chown bind "$dst"
     # The zone's name is the $ORIGIN in its file, without the trailing dot.
     # shellcheck disable=SC2016
-    zone="$(awk '$1 == "$ORIGIN" { print $2; exit }' "$dst")"
+    zone="$(root_run awk '$1 == "$ORIGIN" { print $2; exit }' "$dst")"
     if [ -z "$zone" ]; then
       root_run rm -f "$dst"
       echo "error: $file has no \$ORIGIN line" >&2
@@ -73,7 +74,7 @@ if { [ "$mode" = plan ] && [ ! -e "$repo" ]; } || { [ -e "$src" ] && ! cmp -s "$
     # 10-packages, which runs after this step: the copy stays, and 20-bind checks it before it writes BIND's config.
     if ! command -v named-checkzone > /dev/null; then
       echo "note: named-checkzone is not installed yet (bind9-utils, from 10-packages); 20-bind checks the copy"
-    elif ! named-checkzone "${zone%.}" "$dst" > /dev/null; then
+    elif ! root_run named-checkzone "${zone%.}" "$dst" > /dev/null; then
       root_run rm -f "$dst"
       exit 1
     fi

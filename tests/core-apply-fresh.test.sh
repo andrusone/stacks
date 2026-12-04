@@ -8,7 +8,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 ROOT="$(cd "$HERE/.." && pwd -P)"
 RUNNER="$ROOT/stacks/core/install"
 T="$(mktemp -d)"
-trap 'rm -rf "$T"' EXIT
+trap 'chmod u+rwx "$T/root/svr/core/data" 2> /dev/null; rm -rf "$T"' EXIT
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
@@ -24,7 +24,12 @@ export PATH="$T/bin:$T/sys"
 
 # stub <file> <body>: an executable that runs body (plain shell, reads its arguments as "$@").
 stub() { printf '%s\n' '#!/usr/bin/env bash' "$2" > "$1"; chmod +x "$1"; }
-stub "$T/bin/rootcmd" 'exec "$@"'
+# On a host the core folder is owned by core, mode 750, so the invoking user cannot see inside it. Here it is mode 000 for this user;
+# rootcmd (standing in for sudo) opens it only while its command runs. A step that tests or reads it without root sees nothing, as on the host.
+DATA="$CORE_ROOT/svr/core/data"
+mkdir -p "$DATA" && chmod 000 "$DATA"
+export STUB_DATA="$DATA"
+stub "$T/bin/rootcmd" 'chmod u+rwx "$STUB_DATA" 2> /dev/null; "$@"; rc=$?; chmod 000 "$STUB_DATA" 2> /dev/null; exit $rc'
 stub "$T/bin/chown" 'exit 0'
 stub "$T/bin/dpkg-query" 'grep -qx "${!#}" "$STUB_DIR/installed" 2> /dev/null && echo "install ok installed" || exit 1'
 stub "$T/bin/apt-get" '[ "$1" = install ] || exit 0; for a in "${@:2}"; do case "$a" in -*) ;; *) echo "$a" >> "$STUB_DIR/installed" ;; esac; done; cp "$STUB_DIR"/tools/* "$STUB_DIR/bin/"'
@@ -62,7 +67,7 @@ for line in 'done: clone ' 'done: install bind9-utils' 'done: restart named' 'do
   grep -Fq "$line" <<< "$out" || fail "apply has no line: $line"
 done
 grep -q '^error' <<< "$out" && fail "fresh apply printed an error line"
-[ -r "$CORE_ROOT/svr/core/data/zone/$ZONE" ] || fail "the zone copy is not on disk after apply"
+"$T/bin/rootcmd" test -r "$CORE_ROOT/svr/core/data/zone/$ZONE" || fail "the zone copy is not on disk after apply"
 
 # (2) A second apply and a plan both end changes: 0.
 second="$(bash "$RUNNER" apply)" || fail "second apply exited non-zero"
