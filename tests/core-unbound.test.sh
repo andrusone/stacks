@@ -23,6 +23,10 @@ cat > "$T/bin/unbound-checkconf" <<'STUB'
 #!/usr/bin/env bash
 echo "unbound-checkconf $*" >> "$STUB_DIR/calls"
 if [ -f "$STUB_DIR/checkconf_fail" ]; then echo "$1: stub error: bad option" >&2; exit 1; fi
+# Like the real checker: a stub-addr on localhost is only used when do-not-query-localhost is no (ST444).
+if grep -q 'stub-addr: 127.0.0.1' "$1" && ! grep -Fxq '	do-not-query-localhost: no' "$1"; then
+  echo "$1: warning: stub-addr: '127.0.0.1@5353' is specified for stub-zone, but do-not-query-localhost: yes means that the address will not be used for lookups." >&2
+fi
 echo "$1: no errors"
 STUB
 cat > "$T/bin/systemctl" <<'STUB'
@@ -74,6 +78,7 @@ env_for 10.10.0.0/16 10.10.0.2
 [ "$(step apply)" = "$(printf '%s\n' 'done: stop unbound' 'done: write /etc/unbound/unbound.conf.d/core.conf' 'done: restart unbound' 'changes: 3')" ] \
   || fail "apply on a fresh machine did not print a stop, a write and a restart with changes: 3"
 grep -Fxq '	do-ip6: no' "$CONF" || fail "IPv6 is not off for unbound"
+grep -Fxq '	do-not-query-localhost: no' "$CONF" || fail "do-not-query-localhost is not no, so the stub on 127.0.0.1 is never queried"
 grep -q '::1' "$CONF" && fail "the config still names ::1"
 # The package's default instance is stopped before the config is copied into place.
 stop_at="$(grep -nFx 'root systemctl stop unbound' "$T/calls" | head -n 1 | cut -d: -f1)"
@@ -141,6 +146,15 @@ env_for 10.20.0.0/16 10.10.0.2
 [ "$(step apply)" = "$(printf '%s\n' 'done: stop unbound' 'done: write /etc/unbound/unbound.conf.d/core.conf' 'done: restart unbound' 'changes: 3')" ] \
   || fail "a changed CORE_LAN did not stop, rewrite and restart"
 grep -Fxq '	access-control: 10.20.0.0/16 allow' "$CONF" || fail "the new CORE_LAN is not in the config"
+
+# (8b) ST444: the checker warns about the localhost stub only when the line is absent, so apply prints no such warning.
+reset
+env_for 10.10.0.0/16 10.10.0.2
+step apply > /dev/null 2> "$T/err" || fail "apply failed"
+grep -q 'do-not-query-localhost' "$T/err" && fail "apply printed the do-not-query-localhost warning"
+sed '/do-not-query-localhost/d' "$CONF" > "$T/no-line.conf"
+"$T/bin/unbound-checkconf" "$T/no-line.conf" 2> "$T/err" > /dev/null
+grep -q 'do-not-query-localhost' "$T/err" || fail "the checker stub does not warn when the line is absent (test is not a real check)"
 
 # (9) A missing zone copy is one line and nothing is written.
 reset
