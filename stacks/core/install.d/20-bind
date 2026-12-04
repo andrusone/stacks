@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # CORE-FR-03 (ST398): BIND listens on 127.0.0.1 port 5353 only, has recursion off, and is primary for the core zone.
 # Usage: 20-bind plan|apply. Prints one would: or done: line per change and ends "changes: n".
-# Reads CORE_PEER and CORE_ZONE_FILE (default db.core.andrusonline.com) from CORE_ENV (default /etc/stacks/core.env), never sourced.
+# Reads CORE_PEER and CORE_ZONE_FILE (default db.core.andrusonline.com) from CORE_ENV (default /etc/stacks/core.env), never sourced. A blank or missing CORE_PEER allows no transfers (none).
 # CORE_ROOT (default empty) is the prefix of /etc/bind and /svr/core/data. A zone that fails named-checkzone stops the step before any write.
 # Root commands go through CORE_SUDO (default sudo, empty means none).
 set -euo pipefail
@@ -26,7 +26,6 @@ env_value() {
 peer="$(env_value CORE_PEER)"
 file="$(env_value CORE_ZONE_FILE)"
 file="${file:-db.core.andrusonline.com}"
-[ -n "$peer" ] || { echo "error: CORE_PEER is not set in $ENV_FILE" >&2; exit 1; }
 
 root="${CORE_ROOT:-}"
 zone_path="/svr/core/data/zone/$file"
@@ -60,7 +59,7 @@ options {
 	listen-on port 5353 { 127.0.0.1; };
 	listen-on-v6 { none; };
 	recursion no;
-	allow-transfer { $peer; };
+	allow-transfer { ${peer:-none}; };
 };
 EOF
 cat > "$tmp/named.conf.local" <<EOF

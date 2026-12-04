@@ -165,7 +165,7 @@ if step apply > /dev/null 2> "$T/err"; then fail "apply passed when apparmor_par
 ! grep -Fq 'zone' "$APP_LOCAL" 2> /dev/null && [ "$(count systemctl)" -eq 0 ] || fail "a failed reload left the zone line or restarted named"
 [ "$(step apply | tail -n 1)" = "changes: 2" ] && [ "$(count 'root apparmor_parser')" -eq 2 ] && [ "$(grep -Fxc '/svr/core/data/zone/** r,' "$APP_LOCAL")" -eq 1 ] && [ "$(count systemctl)" -eq 2 ] || fail "the rerun after a failed reload did not append, reload once and restart named"
 
-# (7) A missing zone copy or missing CORE_PEER is refused with one line, and nothing runs.
+# (7) A missing zone copy is refused with one line, and nothing runs.
 reset "$ZONE"
 rm -f "$ZONE_COPY"
 # ST440: before 05-zone has copied the zone, plan names the same five changes a fresh apply makes.
@@ -178,11 +178,17 @@ env_for 10.10.0.3
 if step apply > /dev/null 2> "$T/err"; then fail "apply passed with no zone copy"; fi
 [ "$(wc -l < "$T/err")" -eq 1 ] || fail "missing zone copy did not print exactly one line"
 [ ! -e "$OPTIONS" ] && [ ! -e "$APP_LOCAL" ] || fail "missing zone copy wrote a file"
+# ST461: a blank or missing CORE_PEER allows no transfers (none). A fresh apply writes that line and restarts named once (six changes, as with a peer); the rerun ends changes: 0 and does not restart named.
+reset "$ZONE"
+env_for ""
+[ "$(step apply | tail -n 1)" = "changes: 6" ] || fail "apply with a blank CORE_PEER did not end changes: 6"
+grep -Fq 'allow-transfer { none; };' "$OPTIONS" || fail "a blank CORE_PEER did not allow transfers to none"
+[ "$(count systemctl)" -eq 2 ] || fail "a blank CORE_PEER did not restart named once"
+[ "$(step apply)" = "changes: 0" ] && [ "$(count systemctl)" -eq 2 ] || fail "a rerun with a blank CORE_PEER changed something or restarted named"
 reset "$ZONE"
 printf '%s\n' 'CORE_ROLE=primary' > "$CORE_ENV"
-if step apply > /dev/null 2> "$T/err"; then fail "apply passed with CORE_PEER missing"; fi
-grep -Fq 'CORE_PEER' "$T/err" || fail "missing CORE_PEER did not name the key"
-[ ! -s "$T/calls" ] || fail "missing CORE_PEER still ran a command"
+[ "$(step apply | tail -n 1)" = "changes: 6" ] || fail "apply with CORE_PEER missing did not end changes: 6"
+grep -Fq 'allow-transfer { none; };' "$OPTIONS" || fail "a missing CORE_PEER did not allow transfers to none"
 
 # (8) A host without AppArmor (no profile file): no AppArmor line is written or reloaded, and the apply is the five changes it was before.
 reset "$ZONE"
