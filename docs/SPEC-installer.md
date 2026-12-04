@@ -4,7 +4,7 @@
 **Tier:** homelab
 **Status:** draft 2026-11-24 (architect), from the owner's Check in `workbench:outcomes/oc20-stack-installer.md`; MVP 1 only.
 
-`setup-stacks.sh` is a thin Bash script that builds and runs one small Go program. The program lists, installs, updates and checks stacks on the VM it runs on. A stack is a folder in the stacks folder (`~/src/stacks/stacks` by default; `STACKS_DIR` overrides it) holding `stack.toml` and executable steps. The installer knows no stack by name. Everything in this spec is new: the older files in this repository (`compose/`, `health/`, `plex/`, `qbt/`, `docs/SPEC-stacks.md` and the rest) are reference only and are not copied, changed or extended. New code goes in `setup-stacks.sh`, `cmd/setup-stacks/`, `internal/installer/`, `internal/stack/`, `tests/` and `stacks/`.
+`setup-stacks.sh` is a thin Bash script that builds and runs one small Go program. The program lists, installs, updates and checks stacks on the VM it runs on. The script exports `STACKS_CLONE`, the folder of the clone it runs from, and the program takes every location that is the clone from it; the program run without it says so and exits 1. A stack is a folder in the stacks folder (the `stacks/` folder of the clone the script runs from by default; `STACKS_DIR` overrides it) holding `stack.toml` and executable steps. The installer knows no stack by name. Everything in this spec is new: the older files in this repository (`compose/`, `health/`, `plex/`, `qbt/`, `docs/SPEC-stacks.md` and the rest) are reference only and are not copied, changed or extended. New code goes in `setup-stacks.sh`, `cmd/setup-stacks/`, `internal/installer/`, `internal/stack/`, `tests/` and `stacks/`.
 
 ## Requirements
 

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 
 	"stacks/internal/installer"
 	"stacks/internal/record"
@@ -22,15 +21,15 @@ type env struct {
 }
 
 // realEnv is this machine's paths (SI-FR-05, SI-FR-10): /svr, /var/lib/stacks, /etc/stacks, the clone
-// under home, /proc/self/mounts, /etc/os-release and a lock in /tmp.
-func realEnv(home string) env {
+// (STACKS_CLONE), /proc/self/mounts, /etc/os-release and a lock in /tmp.
+func realEnv(clone string) env {
 	return env{
-		Stacks: installer.StacksDir(os.Getenv("STACKS_DIR"), home),
+		Stacks: installer.StacksDir(os.Getenv("STACKS_DIR"), clone),
 		Cfg: installer.Config{
 			SvrDir:     "/svr",
 			RecordsDir: "/var/lib/stacks",
 			EnvDir:     "/etc/stacks",
-			CloneDir:   filepath.Join(home, "src", "stacks"),
+			CloneDir:   clone,
 			MountsPath: "/proc/self/mounts",
 		},
 		Pre: installer.PreflightEnv{

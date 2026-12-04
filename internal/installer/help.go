@@ -10,12 +10,12 @@ import (
 	"stacks/internal/stack"
 )
 
-// StacksDir is the folder stacks live in: env (STACKS_DIR) when set, otherwise src/stacks/stacks under home.
-func StacksDir(env, home string) string {
+// StacksDir is the folder stacks live in: env (STACKS_DIR) when set, otherwise the stacks/ folder of the clone.
+func StacksDir(env, clone string) string {
 	if env != "" {
 		return env
 	}
-	return filepath.Join(home, "src", "stacks", "stacks")
+	return filepath.Join(clone, "stacks")
 }
 
 // Help writes the flags, one per line with its meaning, then one line per stack

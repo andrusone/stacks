@@ -21,6 +21,8 @@ if [ "${#missing[@]}" -gt 0 ]; then
 fi
 
 cd "$ROOT"
+# The program finds every location that is this clone through STACKS_CLONE (SI-FR-05); nothing else is computed from home.
+export STACKS_CLONE="$ROOT"
 # Build into a temp folder and run that binary, so its exit code (0, 1 or 2) is the script's exit code.
 # (go run exits 1 whenever the program exits non-zero.) Nothing is cached between calls.
 tmp="$(mktemp -d)"

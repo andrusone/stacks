@@ -32,9 +32,25 @@ env = []
 	}
 }
 
+// Without STACKS_CLONE the program does not know its clone, so it says so and stops (SI-FR-05).
+func TestRunWithoutCloneStops(t *testing.T) {
+	t.Setenv("STACKS_CLONE", "")
+	var out, errb bytes.Buffer
+	if code := run([]string{"--help"}, &out, &errb); code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	if want := "error: STACKS_CLONE is not set; run setup-stacks.sh\n"; errb.String() != want {
+		t.Errorf("stderr %q, want %q", errb.String(), want)
+	}
+	if out.Len() != 0 {
+		t.Errorf("stdout %q, want empty", out.String())
+	}
+}
+
 func helpWith(t *testing.T, dir string) []string {
 	t.Helper()
 	t.Setenv("STACKS_DIR", dir)
+	t.Setenv("STACKS_CLONE", t.TempDir())
 	var out, errb bytes.Buffer
 	if code := run([]string{"--help"}, &out, &errb); code != 0 {
 		t.Fatalf("exit %d, want 0; stderr %q", code, errb.String())
@@ -90,6 +106,7 @@ func TestHelpBrokenStackStillListsGoodOnes(t *testing.T) {
 func TestHelpEmptyFolder(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("STACKS_DIR", dir)
+	t.Setenv("STACKS_CLONE", t.TempDir())
 	var out, errb bytes.Buffer
 	if code := run([]string{"--help"}, &out, &errb); code != 0 {
 		t.Fatalf("exit %d, want 0; stderr %q", code, errb.String())
