@@ -65,7 +65,8 @@ if { [ "$mode" = plan ] && ! root_run test -e "$repo"; } || { root_run test -e "
   else
     root_run mkdir -p "$zone_dir"
     root_run cp "$src" "$dst"
-    root_run chown bind "$dst"
+    # The bind user comes with bind9, which 10-packages installs after this step: until it exists, 20-bind gives the copy to bind.
+    if getent passwd bind > /dev/null; then root_run chown bind "$dst"; fi
     # The zone's name is the $ORIGIN in its file, without the trailing dot.
     # shellcheck disable=SC2016
     zone="$(root_run awk '$1 == "$ORIGIN" { print $2; exit }' "$dst")"
