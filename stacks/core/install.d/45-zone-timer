@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# CORE-FR-07 (ST434): the zone-sync timer, enabled and started at apply. Every 5 minutes, as root: git pull --ff-only in the clone (read-only on the origin), then 05-zone apply, which copies and checks the zone.
+# Usage: 45-zone-timer plan|apply. Writes core-zone-sync.service and .timer under CORE_ROOT/etc/systemd/system when they differ, then daemon-reload and enable --now. Root commands go through CORE_SUDO (default sudo, empty means none).
+set -euo pipefail
+
+case "${1:-}" in
+  plan | apply) mode="$1" ;;
+  *) echo "error: 45-zone-timer takes plan or apply" >&2; exit 1 ;;
+esac
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+units="${CORE_ROOT-}/etc/systemd/system"
+SUDO="${CORE_SUDO-sudo}"
+root_run() { ${SUDO:+"$SUDO"} "$@"; }
+service() {
+  printf '%s\n' '[Unit]' 'Description=Pull the core zone clone and copy it to BIND if it passes the check' '[Service]' 'Type=oneshot' 'Environment=CORE_SUDO=' \
+    'ExecStart=/usr/bin/git -C /svr/core/data/zone-repo pull --ff-only --quiet' "ExecStart=$here/05-zone apply"
+}
+timer() {
+  printf '%s\n' '[Unit]' 'Description=Run the core zone sync every 5 minutes' '[Timer]' 'OnBootSec=1min' 'OnUnitActiveSec=5min' '[Install]' 'WantedBy=timers.target'
+}
+
+# Nothing is written in plan, and no systemctl runs. A unit that differs, or a timer not yet enabled (its wants link is missing), is one change.
+n=0
+for unit in service timer; do
+  service_file="$units/core-zone-sync.$unit"
+  if ! "$unit" | cmp -s - "$service_file" 2> /dev/null; then n=1; fi
+done
+[ -e "$units/timers.target.wants/core-zone-sync.timer" ] || n=1
+if [ "$n" = 1 ]; then
+  if [ "$mode" = plan ]; then
+    echo "would: write the zone-sync units, then enable core-zone-sync.timer"
+  else
+    root_run mkdir -p "$units"
+    for unit in service timer; do "$unit" | root_run tee "$units/core-zone-sync.$unit" > /dev/null; done
+    root_run systemctl daemon-reload
+    root_run systemctl enable --now core-zone-sync.timer
+    echo "done: write the zone-sync units, then enable core-zone-sync.timer"
+  fi
+fi
+echo "changes: $n"

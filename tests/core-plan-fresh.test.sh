@@ -36,15 +36,16 @@ git -C "$T/src" -c user.name=test -c user.email=test@example.invalid commit -q -
 git -C "$T/src" push -q "$T/zone.git" HEAD:refs/heads/main
 printf 'CORE_ROLE=primary\nCORE_PEER=10.10.0.3\nCORE_ZONE_URL=%s\nCORE_LAN=10.10.0.0/16\nCORE_ADMIN=10.10.0.9\nCORE_ADDR=10.10.0.2\n' "$T/zone.git" > "$CORE_ENV"
 
-# (1) The whole plan exits 0, names every step's change, and ends with changes: 16 on its last line.
+# (1) The whole plan exits 0, names every step's change, and ends with changes: 17 on its last line.
 out="$(bash "$STEP" plan)" || fail "the core plan did not exit 0"
 for line in 'would: clone ' 'would: copy db.core.andrusonline.com to' 'would: install bind9' 'would: install bind9-utils' \
   'would: install unbound' 'would: install chrony' 'would: write /etc/bind/named.conf.options' 'would: restart named' \
   'would: write /etc/unbound/unbound.conf.d/core.conf' 'would: restart unbound' 'chrony/conf.d/core.conf, then restart chrony' \
-  'would: allow 53/tcp from 10.10.0.0/16' 'would: allow 22/tcp from 10.10.0.9'; do
+  'would: allow 53/tcp from 10.10.0.0/16' 'would: allow 22/tcp from 10.10.0.9' \
+  'would: write the zone-sync units, then enable core-zone-sync.timer'; do
   grep -Fq "$line" <<< "$out" || fail "plan has no line: $line"
 done
-[ "$(tail -n 1 <<< "$out")" = "changes: 16" ] || fail "plan does not end changes: 16 (got: $(tail -n 1 <<< "$out"))"
+[ "$(tail -n 1 <<< "$out")" = "changes: 17" ] || fail "plan does not end changes: 17 (got: $(tail -n 1 <<< "$out"))"
 
 # (2) The plan changes nothing: no file under the root, and no named, unbound or checkconf call.
 [ -z "$(find "$T/root" -mindepth 1)" ] || fail "plan created a file under the root"
