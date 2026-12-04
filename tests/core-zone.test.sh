@@ -153,4 +153,19 @@ env_for "$T/origin.git"
 grep -Fxq "root -n git clone --depth 1 --quiet $T/origin.git $REPO" "$T/calls" || fail "CORE_SUDO's arguments were not split off the command"
 [ -f "$ZONE_DST" ] || fail "apply with CORE_SUDO of two words did not copy the zone"
 
+# (11) A failed clone with a zone copy in place keeps the copy when the core folder is closed to this user (mode 000; the root stub opens it while its command runs).
+reset
+DATA="$T/root/svr/core/data"
+mkdir -p "$(dirname "$ZONE_DST")" && printf '%s\n' "$GOOD" > "$ZONE_DST"
+chmod 000 "$DATA"
+printf '%s\n' '#!/usr/bin/env bash' 'chmod u+rwx "$STUB_DIR/root/svr/core/data" 2> /dev/null; "$@"; rc=$?; chmod 000 "$STUB_DIR/root/svr/core/data" 2> /dev/null; exit $rc' > "$T/bin/closedcmd"
+chmod +x "$T/bin/closedcmd"
+env_for "$T/none.git"
+status=0
+CORE_SUDO="$T/bin/closedcmd" bash "$STEP" apply > "$T/out" 2> "$T/err" || status=$?
+chmod u+rwx "$DATA"
+[ "$status" -eq 0 ] || fail "apply with a failed clone and a closed core folder exited $status: $(cat "$T/err")"
+[ "$(cat "$T/out")" = "changes: 0" ] || fail "apply with a failed clone and a closed core folder did not end changes: 0"
+[ "$(cat "$ZONE_DST")" = "$GOOD" ] || fail "the zone copy was lost or changed"
+
 echo "ok: core-zone.test"

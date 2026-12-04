@@ -46,7 +46,7 @@ if ! root_run test -e "$repo"; then
   elif root_run mkdir -p "$data" && root_run git clone --depth 1 --quiet "$url" "$repo" 2> /dev/null; then
     echo "done: clone $url to $repo"
     n=$((n + 1))
-  elif [ ! -e "$dst" ]; then
+  elif ! root_run test -e "$dst"; then
     echo "error: cannot clone $url and there is no zone copy at $dst" >&2
     exit 1
   fi
