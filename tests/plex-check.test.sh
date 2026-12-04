@@ -146,4 +146,23 @@ grep -Fxq 'wrap ufw status' "$T/calls" || fail "PLEX_SUDO='wrap -n' did not run 
 healthy; run 50-firewall
 grep -Fxq 'ufw status' "$T/calls" || fail "empty PLEX_SUDO did not run ufw directly"
 
+# (5) ST430: /svr/plex is mode 750 owned by plex, so the caller cannot read into config. rootrun stands in for sudo: it opens config for the command it runs and closes it again.
+cat > "$T/bin/rootrun" <<'STUB'
+#!/usr/bin/env bash
+echo "rootrun $*" >> "$STUB_DIR/calls"
+chmod 700 "$LOCKED_DIR"
+"$@"; rc=$?
+chmod 000 "$LOCKED_DIR"
+exit "$rc"
+STUB
+chmod +x "$T/bin/rootrun"
+export LOCKED_DIR="$T/root/svr/plex/config"
+healthy; chmod 000 "$LOCKED_DIR"
+PLEX_SUDO=rootrun; run 40-kometa; PLEX_SUDO=""
+[ "$rc" -eq 0 ] && [ -z "$out" ] || fail "kometa.yml in an unreadable folder, read as root: rc $rc, output '$out'"
+grep -Fxq "rootrun test -f $LOCKED_DIR/kometa.yml" "$T/calls" || fail "40-kometa did not test kometa.yml through PLEX_SUDO"
+chmod 755 "$LOCKED_DIR"
+healthy; rm -f "$LOCKED_DIR/kometa.yml"; PLEX_SUDO=rootrun; run 40-kometa; PLEX_SUDO=""
+expect_fail "absent, read as root" "/svr/plex/config/kometa.yml is missing"
+
 echo "ok: plex-check.test"
