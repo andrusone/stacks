@@ -36,7 +36,7 @@ bind_dir="$root/etc/bind"
 # The core folder is owned by core and closed to other users, so the reads of the zone copy run as root too.
 if ! root_run test -r "$zone_copy"; then
   [ "$mode" = plan ] && [ -n "$(env_value CORE_ZONE_URL)" ] || { echo "error: no zone file at $zone_path; the 05-zone step copies it" >&2; exit 1; }
-  printf '%s\n' 'would: write /etc/bind/named.conf.options' 'would: write /etc/bind/named.conf.local' 'would: restart named' 'changes: 3'
+  printf '%s\n' "would: give $zone_copy to bind" 'would: add bind to group core' 'would: write /etc/bind/named.conf.options' 'would: write /etc/bind/named.conf.local' 'would: restart named' 'changes: 5'
   exit 0
 fi
 # shellcheck disable=SC2016

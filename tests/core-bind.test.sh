@@ -76,7 +76,7 @@ BROKEN=$(printf '%s\n' '$ORIGIN core.andrusonline.com.' 'broken IN A not-an-addr
 step() { bash "$STEP" "$@"; }
 env_for() { printf 'CORE_PEER=%s\n' "$1" > "$CORE_ENV"; }
 put_zone() { mkdir -p "$(dirname "$ZONE_COPY")"; printf '%s\n' "$1" > "$ZONE_COPY"; }
-reset() { rm -rf "$T/root"; rm -f "$T/checkconf_fail" "$T/zone-owner"; : > "$T/calls"; put_zone "$1"; }
+reset() { rm -rf "$T/root"; rm -f "$T/checkconf_fail" "$T/zone-owner" "$T/core-members"; : > "$T/calls"; put_zone "$1"; }
 count() { grep -c "^$1" "$T/calls" || true; }
 
 # (1) The step is small, shellcheck-clean and rejects a bad or missing argument.
@@ -146,6 +146,11 @@ grep -Fq 'named was not restarted' "$T/err" || fail "checkconf failure did not s
 # (7) A missing zone copy or missing CORE_PEER is refused with one line, and nothing runs.
 reset "$ZONE"
 rm -f "$ZONE_COPY"
+# ST440: before 05-zone has copied the zone, plan names the same five changes a fresh apply makes.
+printf '%s\n' 'CORE_PEER=10.10.0.3' 'CORE_ZONE_URL=/unused' > "$CORE_ENV"
+[ "$(step plan | tail -n 1)" = "changes: 5" ] || fail "plan with no zone copy did not name changes: 5"
+[ ! -e "$T/zone-owner" ] && [ ! -e "$T/core-members" ] || fail "plan with no zone copy changed the owner or the group"
+env_for 10.10.0.3
 if step apply > /dev/null 2> "$T/err"; then fail "apply passed with no zone copy"; fi
 [ "$(wc -l < "$T/err")" -eq 1 ] || fail "missing zone copy did not print exactly one line"
 [ ! -e "$OPTIONS" ] || fail "missing zone copy wrote a file"
