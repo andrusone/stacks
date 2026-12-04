@@ -40,6 +40,8 @@ stub "$T/bin/apt-get" '[ "$1" = install ] || exit 0; for a in "${@:2}"; do case 
 # ST460: ufw keeps its state: inactive with default allow on a fresh machine, until enable and default deny run.
 stub "$T/bin/ufw" 'case "$1 $2" in "status verbose") echo "Status: $(cat "$STUB_DIR/ufw.state" 2> /dev/null || echo inactive)"; echo "Default: $(cat "$STUB_DIR/ufw.policy" 2> /dev/null || echo allow) (incoming), allow (outgoing)"; cat "$STUB_DIR/ufw.rules" 2> /dev/null || true ;; "--force enable") echo active > "$STUB_DIR/ufw.state" ;; "default deny") echo deny > "$STUB_DIR/ufw.policy" ;; *) echo "$7/$9 ALLOW $3" >> "$STUB_DIR/ufw.rules" ;; esac'
 stub "$T/bin/systemctl" '[ "$*" = "enable --now core-zone-sync.timer" ] && { mkdir -p "$CORE_ROOT/etc/systemd/system/timers.target.wants"; ln -sfn ../core-zone-sync.timer "$CORE_ROOT/etc/systemd/system/timers.target.wants/core-zone-sync.timer"; }; exit 0'
+# ST459: chronyc is on this host's PATH; a stub source keeps 40-chrony from restarting chrony on the host's real chrony state.
+stub "$T/bin/chronyc" "echo '^* ntp.example.net 2 6 377 12 +1ms'"
 for t in named-checkconf named-checkzone unbound-checkconf; do stub "$T/tools/$t" 'exit 0'; done
 # ST450: AppArmor is on this host: the named profile exists; apparmor_parser is a stub, so no real profile loads.
 stub "$T/bin/apparmor_parser" 'echo "apparmor_parser $*" >> "$STUB_DIR/calls"'
