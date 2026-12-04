@@ -41,6 +41,7 @@ fi
 origin="$(awk '$1 == "$ORIGIN" { print $2; exit }' "$zone_copy")"
 [ -n "$origin" ] || { echo "error: $zone_path has no \$ORIGIN line" >&2; exit 1; }
 zone="${origin%.}"
+command -v named-checkzone > /dev/null || { echo "error: named-checkzone is missing (bind9-utils, from 10-packages)" >&2; exit 1; }
 named-checkzone "$zone" "$zone_copy" > /dev/null || exit 1
 
 tmp="$(mktemp -d)"

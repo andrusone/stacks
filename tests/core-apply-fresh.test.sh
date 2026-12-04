@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# CORE-FR-06 (ST437): the core's whole apply on a fresh machine, through the real install runner. 05-zone copies the zone before 20-bind needs it,
+# though named-checkzone (bind9-utils) only comes from 10-packages. Root commands and tools are stubs in a temp folder; nothing real is touched.
+# shellcheck disable=SC2016
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+ROOT="$(cd "$HERE/.." && pwd -P)"
+RUNNER="$ROOT/stacks/core/install"
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+export CORE_ENV="$T/core.env" CORE_ROOT="$T/root" CORE_SUDO="$T/bin/rootcmd" STUB_DIR="$T"
+mkdir -p "$T/bin" "$T/sys" "$T/tools" "$T/root"
+# $T/sys links every system tool except the bind ones, so named-checkzone and unbound-checkconf are absent until apt-get installs them.
+for d in /usr/bin /bin; do
+  for f in "$d"/*; do
+    case "$(basename "$f")" in named-* | unbound-*) ;; *) ln -sf "$f" "$T/sys/" ;; esac
+  done
+done
+export PATH="$T/bin:$T/sys"
+
+# stub <file> <body>: an executable that runs body (plain shell, reads its arguments as "$@").
+stub() { printf '%s\n' '#!/usr/bin/env bash' "$2" > "$1"; chmod +x "$1"; }
+stub "$T/bin/rootcmd" 'exec "$@"'
+stub "$T/bin/chown" 'exit 0'
+stub "$T/bin/dpkg-query" 'grep -qx "${!#}" "$STUB_DIR/installed" 2> /dev/null && echo "install ok installed" || exit 1'
+stub "$T/bin/apt-get" '[ "$1" = install ] || exit 0; for a in "${@:2}"; do case "$a" in -*) ;; *) echo "$a" >> "$STUB_DIR/installed" ;; esac; done; cp "$STUB_DIR"/tools/* "$STUB_DIR/bin/"'
+stub "$T/bin/ufw" 'if [ "$1" = status ]; then echo "Status: active"; cat "$STUB_DIR/ufw.rules" 2> /dev/null || true; else echo "$7/$9 ALLOW $3" >> "$STUB_DIR/ufw.rules"; fi'
+stub "$T/bin/systemctl" '[ "$*" = "enable --now core-zone-sync.timer" ] && { mkdir -p "$CORE_ROOT/etc/systemd/system/timers.target.wants"; ln -sfn ../core-zone-sync.timer "$CORE_ROOT/etc/systemd/system/timers.target.wants/core-zone-sync.timer"; }; exit 0'
+for t in named-checkconf named-checkzone unbound-checkconf; do stub "$T/tools/$t" 'exit 0'; done
+
+# The zone lives in a local bare repository, the origin CORE_ZONE_URL names.
+ZONE=db.core.andrusonline.com
+git init -q --bare "$T/zone.git"
+git --git-dir="$T/zone.git" symbolic-ref HEAD refs/heads/main
+git init -q "$T/src"
+printf '%s\n' '$ORIGIN core.andrusonline.com.' '$TTL 3600' \
+  '@ IN SOA ns1.core.andrusonline.com. hostmaster.core.andrusonline.com. 1 3600 900 604800 300' \
+  '@ IN NS ns1.core.andrusonline.com.' 'ns1 IN A 10.10.0.2' > "$T/src/$ZONE"
+git -C "$T/src" add "$ZONE"
+git -C "$T/src" -c user.name=test -c user.email=test@example.invalid commit -q -m zone
+git -C "$T/src" push -q "$T/zone.git" HEAD:refs/heads/main
+printf 'CORE_ROLE=primary\nCORE_PEER=10.10.0.3\nCORE_ZONE_URL=%s\nCORE_LAN=10.10.0.0/16\nCORE_ADMIN=10.10.0.9\nCORE_ADDR=10.10.0.2\n' "$T/zone.git" > "$CORE_ENV"
+
+# line_of <text> <output>: the first line number of a line that is exactly text, or nothing.
+line_of() { grep -nFx "$1" <<< "$2" | head -n 1 | cut -d: -f1; }
+
+# (1) A fresh apply exits 0, says named-checkzone is missing in one line, copies the zone before 20-bind writes its config, and every step shows done.
+[ ! -e "$T/installed" ] || fail "fixture: bind packages already installed"
+out="$(bash "$RUNNER" apply)" || { printf '%s\n' "$out" >&2; fail "fresh apply exited non-zero"; }
+grep -q '^note: named-checkzone is not installed' <<< "$out" || fail "05-zone did not say named-checkzone is missing"
+copy="$(line_of "done: copy $ZONE to $CORE_ROOT/svr/core/data/zone" "$out")"
+bind="$(line_of 'done: write /etc/bind/named.conf.options' "$out")"
+[ -n "$copy" ] || fail "fresh apply did not copy the zone"
+[ -n "$bind" ] || fail "fresh apply did not write the BIND config"
+[ "$copy" -lt "$bind" ] || fail "the zone was copied after 20-bind ran"
+for line in 'done: clone ' 'done: install bind9-utils' 'done: restart named' 'done: restart unbound' \
+  'done: allow 53/tcp from 10.10.0.0/16' 'done: write the zone-sync units, then enable core-zone-sync.timer'; do
+  grep -Fq "$line" <<< "$out" || fail "apply has no line: $line"
+done
+grep -q '^error' <<< "$out" && fail "fresh apply printed an error line"
+[ -r "$CORE_ROOT/svr/core/data/zone/$ZONE" ] || fail "the zone copy is not on disk after apply"
+
+# (2) A second apply and a plan both end changes: 0.
+second="$(bash "$RUNNER" apply)" || fail "second apply exited non-zero"
+[ "$(tail -n 1 <<< "$second")" = "changes: 0" ] || fail "second apply does not end changes: 0 (got: $(tail -n 1 <<< "$second"))"
+plan="$(bash "$RUNNER" plan)" || fail "plan exited non-zero"
+[ "$(tail -n 1 <<< "$plan")" = "changes: 0" ] || fail "plan does not end changes: 0 (got: $(tail -n 1 <<< "$plan"))"
+
+echo "ok: core-apply-fresh.test"

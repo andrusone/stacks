@@ -69,8 +69,11 @@ if { [ "$mode" = plan ] && [ ! -e "$repo" ]; } || { [ -e "$src" ] && ! cmp -s "$
       echo "error: $file has no \$ORIGIN line" >&2
       exit 1
     fi
-    # A zone that fails the check is removed, so BIND never serves it.
-    if ! named-checkzone "${zone%.}" "$dst" > /dev/null; then
+    # A zone that fails the check is removed, so BIND never serves it. On a fresh machine named-checkzone (bind9-utils) comes from
+    # 10-packages, which runs after this step: the copy stays, and 20-bind checks it before it writes BIND's config.
+    if ! command -v named-checkzone > /dev/null; then
+      echo "note: named-checkzone is not installed yet (bind9-utils, from 10-packages); 20-bind checks the copy"
+    elif ! named-checkzone "${zone%.}" "$dst" > /dev/null; then
       root_run rm -f "$dst"
       exit 1
     fi
