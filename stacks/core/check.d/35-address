@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# CORE-FR-08 (ST458): the node address unbound listens on (core.conf's node interface: line) is this host's address. One line and exit 1 when it is not;
+# nothing and exit 0 otherwise, and when core.conf is not there yet. This host's address is CORE_ADDR from CORE_ENV, else the source of the route
+# to 1.1.1.1, as 30-unbound reads it. CORE_ROOT prefixes /etc/unbound; root reads go through CORE_SUDO.
+set -uo pipefail
+
+ENV_FILE="${CORE_ENV:-/etc/stacks/core.env}"
+SUDO="${CORE_SUDO-sudo}"
+root_run() { ${SUDO:+"$SUDO"} "$@"; }
+
+conf="${CORE_ROOT:-}/etc/unbound/unbound.conf.d/core.conf"
+root_run test -f "$conf" || exit 0
+# shellcheck disable=SC2016
+old="$(root_run awk '$1 == "interface:" && $2 != "127.0.0.1" && $2 != "::1" { print $2; exit }' "$conf" 2> /dev/null || true)"
+[ -n "$old" ] || exit 0
+
+new="$(grep -E '^CORE_ADDR=' "$ENV_FILE" 2> /dev/null | tail -n 1 | cut -d= -f2- | tr -d '"' || true)"
+[ -n "$new" ] || new="$(ip -4 route get 1.1.1.1 2> /dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit } }' || true)"
+if [ -z "$new" ]; then echo "not ok: this host has no address to check unbound's $old against"; exit 1; fi
+if [ "$old" != "$new" ]; then echo "not ok: unbound is configured for $old but this host has $new: rerun --apply"; exit 1; fi

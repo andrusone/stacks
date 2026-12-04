@@ -86,7 +86,7 @@ expect_fail() {
 }
 
 # (1) Each file is small, shellcheck-clean and executable.
-for f in 10-packages 20-zone 30-units 40-answer 50-firewall; do
+for f in 10-packages 20-zone 30-units 35-address 40-answer 50-firewall; do
   p="$CHECK/$f"
   [ -x "$p" ] || fail "$f is not executable"
   [ "$(wc -l < "$p")" -le 60 ] || fail "$f is over 60 lines"
@@ -94,7 +94,7 @@ for f in 10-packages 20-zone 30-units 40-answer 50-firewall; do
 done
 
 # (2) Healthy: each file prints nothing and exits 0.
-for f in 10-packages 20-zone 30-units 40-answer 50-firewall; do
+for f in 10-packages 20-zone 30-units 35-address 40-answer 50-firewall; do
   healthy
   run "$f"
   [ "$rc" -eq 0 ] && [ -z "$out" ] || fail "$f on a healthy machine: rc $rc, output '$out'"
@@ -175,6 +175,27 @@ export CORE_SUDO=""
 chmod u+rwx "$T/root/svr/core/data"
 [ "$rc" -eq 0 ] && [ -z "$out" ] || fail "closed core folder, zone read through root: rc $rc, output '$out'"
 
+# (8) 35-address (ST458): core.conf's node address must be this host's. ip (the route to 1.1.1.1) answers $STUB_DIR/host_addr.
+printf '%s\n' 10.10.0.2 > "$T/host_addr"
+cat > "$T/bin/ip" <<'STUB'
+#!/usr/bin/env bash
+echo "ip $*" >> "$STUB_DIR/calls"
+echo "1.1.1.1 via 10.10.0.1 dev eth0 src $(cat "$STUB_DIR/host_addr")"
+STUB
+chmod +x "$T/bin/ip"
+# core_conf <addr>: core.conf as 30-unbound writes it, with the loopback line and the node address.
+core_conf() { mkdir -p "$T/root/etc/unbound/unbound.conf.d"; printf '%s\n' 'server:' '	interface: 127.0.0.1' "	interface: $1" > "$T/root/etc/unbound/unbound.conf.d/core.conf"; }
+healthy
+core_conf 10.10.0.2
+run 35-address
+[ "$rc" -eq 0 ] && [ -z "$out" ] || fail "core.conf with this host's address: rc $rc, output '$out'"
+healthy
+core_conf 10.10.0.9
+run 35-address
+expect_fail "core.conf with an old address" "not ok: unbound is configured for 10.10.0.9 but this host has 10.10.0.2: rerun --apply"
+healthy
+run 35-address
+[ "$rc" -eq 0 ] && [ -z "$out" ] || fail "no core.conf yet: rc $rc, output '$out'"
 # (11) 50-firewall (ST460): inactive ufw, or a default of allow, is one line and exit 1; a sudo that asks for a password is one note and passes.
 healthy; printf '%s\n' 'Status: inactive' > "$T/ufw_status"; run 50-firewall
 expect_fail "ufw inactive" "not ok: ufw is inactive"

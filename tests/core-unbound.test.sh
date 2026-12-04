@@ -180,6 +180,17 @@ env_for 10.20.0.0/16 10.10.0.2
   || fail "a changed CORE_LAN did not stop, rewrite and restart"
 grep -Fxq '	access-control: 10.20.0.0/16 allow' "$CONF" || fail "the new CORE_LAN is not in the config"
 
+# (8c) ST458: the node address changed (CORE_ADDR now 10.10.0.9, core.conf still says 10.10.0.2): plan names the rewrite and changes nothing; apply rewrites it.
+reset
+env_for 10.10.0.0/16 10.10.0.2
+step apply > /dev/null
+env_for 10.10.0.0/16 10.10.0.9
+[ "$(step plan)" = "$(printf '%s\n' 'would: stop unbound' 'would: write /etc/unbound/unbound.conf.d/core.conf' 'would: restart unbound' 'changes: 3')" ] \
+  || fail "plan after the node address changed did not name the rewrite of core.conf"
+grep -Fxq '	interface: 10.10.0.2' "$CONF" || fail "plan rewrote core.conf"
+[ "$(step apply | tail -n 1)" = "changes: 3" ] || fail "apply after the node address changed did not rewrite core.conf"
+grep -Fxq '	interface: 10.10.0.9' "$CONF" || fail "the new node address is not in core.conf"
+
 # (8b) ST444: the checker warns about the localhost stub only when the line is absent, so apply prints no such warning.
 reset
 env_for 10.10.0.0/16 10.10.0.2
