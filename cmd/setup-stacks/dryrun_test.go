@@ -216,8 +216,12 @@ func TestDryRunCloneAndMountBlock(t *testing.T) {
 		want  string
 	}{
 		{"dirty clone", func(t *testing.T, e *env) {
-			writeFile(t, filepath.Join(e.Cfg.CloneDir, "scratch.txt"), "x")
-		}, "has uncommitted changes"},
+			// a staged tracked file: the clone has no commits, so git add is the only tracked change here
+			writeFile(t, filepath.Join(e.Cfg.CloneDir, "tracked.txt"), "x")
+			if out, err := exec.Command("git", "-C", e.Cfg.CloneDir, "add", "tracked.txt").CombinedOutput(); err != nil {
+				t.Fatalf("git add: %v\n%s", err, out)
+			}
+		}, "has uncommitted changes; commit or discard them: tracked.txt"},
 		{"svr not mounted", func(t *testing.T, e *env) {
 			writeMounts(t, *e, "")
 		}, "is not a mounted filesystem"},
@@ -234,6 +238,23 @@ func TestDryRunCloneAndMountBlock(t *testing.T) {
 				t.Errorf("stdout does not name the problem (%q):\n%s", c.want, out)
 			}
 		})
+	}
+}
+
+// An untracked path in the clone never blocks: the dry run exits 0 and prints one note: line naming it.
+func TestDryRunUntrackedCloneFileIsNoteNotBlock(t *testing.T) {
+	e, _, _ := stackWithPlan(t)
+	writeFile(t, filepath.Join(e.Cfg.CloneDir, "scratch.txt"), "x")
+	code, out, errs := runEnv(e, "--stack", "alpha")
+	if code != 0 {
+		t.Fatalf("exit %d, want 0; stderr %q", code, errs)
+	}
+	want := "note: untracked in " + e.Cfg.CloneDir + ": scratch.txt\n"
+	if !strings.Contains(out, want) {
+		t.Errorf("stdout does not carry %q:\n%s", want, out)
+	}
+	if strings.Contains(out, "blocked: ") {
+		t.Errorf("stdout has a blocked line for an untracked file:\n%s", out)
 	}
 }
 

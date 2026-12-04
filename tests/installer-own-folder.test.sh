@@ -22,6 +22,12 @@ mkdir -p "$C" "$T/home"
 cp -r "$ROOT/stacks" "$ROOT/cmd" "$ROOT/internal" "$ROOT/setup-stacks.sh" "$ROOT/go.mod" "$ROOT/go.sum" "$C/"
 case "$C" in "$REAL_HOME/src"|"$REAL_HOME/src/"*) fail "the copy is under $REAL_HOME/src" ;; esac
 git -C "$C" init -q || fail "git init failed"
+# Only a modified tracked file blocks (SI-FR-06): commit one tracked file, then change it. The copy's other
+# files stay untracked and give notes, not blocks.
+echo base > "$C/DIRTY"
+git -C "$C" add DIRTY || fail "git add failed"
+git -C "$C" -c user.name=test -c user.email=test@example.invalid commit -qm base || fail "git commit failed"
+echo changed >> "$C/DIRTY"
 
 run() { env -u STACKS_DIR HOME="$T/home" "$C/setup-stacks.sh" "$@"; }
 
@@ -30,7 +36,7 @@ run --help > "$T/help" 2> "$T/help.err" || fail "--help exited non-zero: $(cat "
 grep -Fq "  monitor  Gatus status page" "$T/help" || fail "--help does not list the copy's monitor stack"
 
 # (2) A dry run reads the copy as the clone: its blocked line names the copy's clone folder. The copy is
-# untracked files in a new git repo, so the clone check must say it has uncommitted changes at $C.
+# modified tracked file in a new git repo, so the clone check must say it has uncommitted changes at $C.
 run --stack monitor > "$T/dry" 2> "$T/dry.err" || true
 grep -Fq "cannot read the stacks clone" "$T/dry" "$T/dry.err" && fail "the dry run could not read the copy's clone"
 grep -Fq "the stacks clone $C has uncommitted changes" "$T/dry" || fail "the dry run did not read the copy's clone at $C"

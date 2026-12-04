@@ -1,6 +1,7 @@
 package installer
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -121,14 +122,74 @@ func TestBlockersUnreadableExampleIsSkipped(t *testing.T) {
 	wantLines(t, Blockers(in), "blocked: "+in.EnvFile+" is missing; it must hold: A, B")
 }
 
+// trackFiles writes and commits the named files in the clone, so a later change to one is a tracked change.
+func trackFiles(t *testing.T, clone string, names ...string) {
+	t.Helper()
+	for _, n := range names {
+		if err := os.WriteFile(filepath.Join(clone, n), []byte("one\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := append([]string{"-C", clone, "add", "--"}, names...)
+	for _, c := range [][]string{args, {"-C", clone, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "seed"}} {
+		if out, err := exec.Command("git", c...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", c, err, out)
+		}
+	}
+}
+
+// modify changes each named file, so each is a modified tracked file.
+func modify(t *testing.T, clone string, names ...string) {
+	t.Helper()
+	for _, n := range names {
+		if err := os.WriteFile(filepath.Join(clone, n), []byte("two\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestBlockersDirtyCloneSaysToCommitOrDiscard(t *testing.T) {
 	in := cleanInput(t)
-	if err := os.WriteFile(filepath.Join(in.CloneDir, "new.txt"), []byte("x"), 0o644); err != nil {
+	trackFiles(t, in.CloneDir, "tracked.txt")
+	modify(t, in.CloneDir, "tracked.txt")
+	wantLines(t, Blockers(in),
+		"blocked: the stacks clone "+in.CloneDir+" has uncommitted changes; commit or discard them: tracked.txt",
+	)
+}
+
+// SI-FR-06: an untracked folder is a note, and it never blocks.
+func TestBlockersOnlyUntrackedFolderIsANoteAndNeverBlocks(t *testing.T) {
+	in := cleanInput(t)
+	if err := os.MkdirAll(filepath.Join(in.CloneDir, "newdir"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	wantLines(t, Blockers(in),
-		"blocked: the stacks clone "+in.CloneDir+" has uncommitted changes; commit or discard them",
-	)
+	if err := os.WriteFile(filepath.Join(in.CloneDir, "newdir", "x.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wantLines(t, Blockers(in), "note: untracked in "+in.CloneDir+": newdir/")
+	for _, l := range Blockers(in) {
+		if strings.HasPrefix(l, "blocked:") {
+			t.Errorf("untracked folder blocks: %q", l)
+		}
+	}
+}
+
+// SI-FR-06: a blocked clone lists at most 10 paths, then "and n more"; untracked notes follow the blocked line.
+func TestBlockersListsAtMostTenChangedPaths(t *testing.T) {
+	in := cleanInput(t)
+	var names []string
+	for i := 1; i <= 12; i++ {
+		names = append(names, fmt.Sprintf("f%02d.txt", i))
+	}
+	trackFiles(t, in.CloneDir, names...)
+	modify(t, in.CloneDir, names...)
+	if err := os.WriteFile(filepath.Join(in.CloneDir, "loose.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := Blockers(in)
+	want := "blocked: the stacks clone " + in.CloneDir + " has uncommitted changes; commit or discard them: " +
+		strings.Join(names[:10], ", ") + ", and 2 more"
+	wantLines(t, got, want, "note: untracked in "+in.CloneDir+": loose.txt")
 }
 
 func TestBlockersCloneThatIsNotARepoIsReported(t *testing.T) {
@@ -161,9 +222,8 @@ func TestBlockersSvrMountsFileMissingCountsAsNotMounted(t *testing.T) {
 func TestBlockersReportsAllInOrder(t *testing.T) {
 	in := cleanInput(t)
 	in.EnvFile = filepath.Join(t.TempDir(), "absent.env")
-	if err := os.WriteFile(filepath.Join(in.CloneDir, "new.txt"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	trackFiles(t, in.CloneDir, "tracked.txt")
+	modify(t, in.CloneDir, "tracked.txt")
 	if err := os.WriteFile(in.MountsPath, []byte("/dev/sdb1 /home ext4 rw 0 0\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
