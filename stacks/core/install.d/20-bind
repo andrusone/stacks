@@ -32,11 +32,17 @@ root="${CORE_ROOT:-}"
 zone_path="/svr/core/data/zone/$file"
 zone_copy="$root$zone_path"
 bind_dir="$root/etc/bind"
+# ST450: named's AppArmor profile denies the zone folder; a host with no profile (no AppArmor) skips this.
+apparmor_profile="$root/etc/apparmor.d/usr.sbin.named"; apparmor_local="$root/etc/apparmor.d/local/usr.sbin.named"
+apparmor_line='/svr/core/data/zone/** r,'; apparmor_pending=0
+if [ -e "$apparmor_profile" ] && ! grep -Fxq "$apparmor_line" "$apparmor_local" 2> /dev/null; then apparmor_pending=1; fi
 # In plan, 05-zone has not copied the zone yet: when the env names a zone origin, both files and the restart are would: lines.
 # The core folder is owned by core and closed to other users, so the reads of the zone copy run as root too.
 if ! root_run test -r "$zone_copy"; then
   [ "$mode" = plan ] && [ -n "$(env_value CORE_ZONE_URL)" ] || { echo "error: no zone file at $zone_path; the 05-zone step copies it" >&2; exit 1; }
-  printf '%s\n' "would: give $zone_copy to bind" 'would: add bind to group core' 'would: write /etc/bind/named.conf.options' 'would: write /etc/bind/named.conf.local' 'would: restart named' 'changes: 5'
+  early=("would: give $zone_copy to bind" 'would: add bind to group core' 'would: write /etc/bind/named.conf.options' 'would: write /etc/bind/named.conf.local')
+  if [ "$apparmor_pending" -eq 1 ]; then early+=('would: apparmor: allow named to read the zone folder'); fi
+  printf '%s\n' "${early[@]}" 'would: restart named' "changes: $((${#early[@]} + 1))"
   exit 0
 fi
 # shellcheck disable=SC2016
@@ -93,6 +99,13 @@ for name in named.conf.options named.conf.local; do
   n=$((n + 1))
   changed=1
 done
+if [ "$apparmor_pending" -eq 1 ]; then
+  if [ "$mode" = plan ]; then echo 'would: apparmor: allow named to read the zone folder'; else
+    root_run mkdir -p "$(dirname "$apparmor_local")"; printf '%s\n' '# stacks core: the zone folder' "$apparmor_line" | root_run tee -a "$apparmor_local" > /dev/null
+    root_run apparmor_parser -r "$apparmor_profile" || { root_run sed -i '/^# stacks core: the zone folder$/d; /^\/svr\/core\/data\/zone\/\*\* r,$/d' "$apparmor_local"; echo "error: apparmor_parser -r failed; the zone line was taken back out of $apparmor_local" >&2; exit 1; }
+    echo 'done: apparmor: allow named to read the zone folder'; fi
+  n=$((n + 1)); changed=1
+fi
 if [ "$changed" -eq 1 ]; then
   if [ "$mode" = plan ]; then
     echo "would: restart named"
