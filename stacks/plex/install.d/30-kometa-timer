@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # PLEX-FR-04 (ST407): the plex stack's Kometa config and daily timer. Usage: 30-kometa-timer plan|apply
 # Writes $PLEX_ROOT/svr/plex/config/kometa.yml only when absent (0640, root:kometa); writes the two units when they differ;
-# daemon-reload after a unit change; creates the state folder (owner kometa); enables the timer. Settings: a process variable,
+# daemon-reload after a unit change; creates the state folder (owner kometa); enables and starts the timer. Settings: a process variable,
 # else PLEX_ENV (default /etc/stacks/plex.env, quotes, spaces and CR stripped). PLEX_SUDO may hold several words (empty means
 # none); PLEX_ROOT (default empty) is the folder the paths sit under, so tests use a temp folder. Ends "changes: n"; a failure exits 1.
 set -euo pipefail
@@ -114,7 +114,6 @@ done
 if [ "$unit_changed" = 1 ] && [ "$mode" = apply ]; then root_run systemctl daemon-reload; fi
 
 if ! root_run test -d "$state"; then act "create $state (owner kometa)" make_state; fi
-if ! systemctl is-enabled --quiet kometa.timer > /dev/null 2>&1; then
-  act "enable kometa.timer" root_run systemctl enable kometa.timer
-fi
+if ! systemctl is-enabled --quiet kometa.timer > /dev/null 2>&1; then act "enable and start kometa.timer" root_run systemctl enable --now kometa.timer
+elif ! systemctl is-active --quiet kometa.timer > /dev/null 2>&1; then act "start kometa.timer" root_run systemctl start kometa.timer; fi
 echo "changes: $changes"

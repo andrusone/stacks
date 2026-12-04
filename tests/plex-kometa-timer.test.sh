@@ -24,8 +24,12 @@ STUB
 cat > "$T/bin/systemctl" << 'STUB'
 #!/usr/bin/env bash
 if [ "$1" = is-enabled ]; then [ -e "$T_ENABLED" ]; exit; fi
+if [ "$1" = is-active ]; then [ -e "$T_ACTIVE" ]; exit; fi
 echo "systemctl $*" >> "$STUB_CALLS"
-[ "$1 $2" = "enable kometa.timer" ] && touch "$T_ENABLED"
+case "$1 $2" in
+  "enable --now") touch "$T_ENABLED" "$T_ACTIVE" ;;
+  "start kometa.timer") touch "$T_ACTIVE" ;;
+esac
 exit 0
 STUB
 cat > "$T/bin/install" << 'STUB'
@@ -39,7 +43,7 @@ echo "chown $*" >> "$STUB_CALLS"
 STUB
 chmod +x "$T"/bin/*
 
-export STUB_CALLS="$T/calls" T_ENABLED="$T/enabled" PLEX_ROOT="$T/root" PLEX_ENV="$T/plex.env" PLEX_SUDO="$T/bin/sudo -n"
+export STUB_CALLS="$T/calls" T_ENABLED="$T/enabled" T_ACTIVE="$T/active" PLEX_ROOT="$T/root" PLEX_ENV="$T/plex.env" PLEX_SUDO="$T/bin/sudo -n"
 export PATH="$T/bin:$PATH"
 : > "$STUB_CALLS"
 
@@ -88,7 +92,7 @@ has "$UNITS/kometa.timer" "OnCalendar=*-*-* 06:00:00 UTC"
 has "$UNITS/kometa.timer" "RandomizedDelaySec=5min"
 has "$UNITS/kometa.timer" "Persistent=true"
 has "$STUB_CALLS" "systemctl daemon-reload"
-has "$STUB_CALLS" "systemctl enable kometa.timer"
+has "$STUB_CALLS" "systemctl enable --now kometa.timer"
 
 # (5) An existing config is left alone, and a rerun with everything in place changes nothing and runs no change command.
 echo "sentinel: keep" > "$CFG"
@@ -97,6 +101,15 @@ echo "sentinel: keep" > "$CFG"
 [ "$(bash "$STEP" plan | tail -n 1)" = "changes: 0" ] || fail "plan after apply did not end changes: 0"
 has "$CFG" "sentinel: keep"
 [ ! -s "$STUB_CALLS" ] || fail "a rerun called a change command"
+
+# (5b) Enabled but not active: one change, a start and no enable; a rerun then changes nothing.
+rm -f "$T_ACTIVE"
+[ "$(bash "$STEP" plan | tail -n 1)" = "changes: 1" ] || fail "plan with an inactive timer did not end changes: 1"
+[ "$(bash "$STEP" apply | tail -n 1)" = "changes: 1" ] || fail "apply with an inactive timer did not end changes: 1"
+has "$STUB_CALLS" "systemctl start kometa.timer"
+! grep -q "systemctl enable" "$STUB_CALLS" || fail "an enabled timer was enabled again"
+[ -e "$T_ACTIVE" ] || fail "the timer was not started"
+[ "$(bash "$STEP" apply | tail -n 1)" = "changes: 0" ] || fail "rerun after start did not end changes: 0"
 
 # (6) The step and this test stay small.
 [ "$(wc -l < "$STEP")" -le 120 ] || fail "30-kometa-timer is over 120 lines"
