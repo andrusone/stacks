@@ -19,6 +19,8 @@ ZONE_COPY="$T/root/svr/core/data/zone/$ZONE_FILE"
 BIND="$T/root/etc/bind"
 OPTIONS="$BIND/named.conf.options"
 LOCAL="$BIND/named.conf.local"
+APP_PROFILE="$T/root/etc/apparmor.d/usr.sbin.named"
+APP_LOCAL="$T/root/etc/apparmor.d/local/usr.sbin.named"
 
 # named-checkzone: passes unless the zone holds the word "broken"; its error line goes to stderr.
 cat > "$T/bin/named-checkzone" <<'STUB'
@@ -32,6 +34,11 @@ cat > "$T/bin/named-checkconf" <<'STUB'
 #!/usr/bin/env bash
 echo "named-checkconf $*" >> "$STUB_DIR/calls"
 if [ -f "$STUB_DIR/checkconf_fail" ]; then echo "named-checkconf: stub error in named.conf.options" >&2; exit 1; fi
+STUB
+# ST450: apparmor_parser is a stub too, so no real profile is ever loaded; it logs its arguments.
+cat > "$T/bin/apparmor_parser" <<'STUB'
+#!/usr/bin/env bash
+echo "apparmor_parser $*" >> "$STUB_DIR/calls"
 STUB
 cat > "$T/bin/systemctl" <<'STUB'
 #!/usr/bin/env bash
@@ -65,7 +72,7 @@ cat > "$T/bin/usermod" <<'STUB'
 [ "$1 $2" = "-aG core" ] && printf %s "$3" > "$STUB_DIR/core-members"
 exit 0
 STUB
-chmod +x "$T/bin/named-checkzone" "$T/bin/named-checkconf" "$T/bin/systemctl" "$T/bin/rootcmd" "$T/bin/getent" "$T/bin/chown" "$T/bin/stat" "$T/bin/usermod"
+chmod +x "$T/bin/named-checkzone" "$T/bin/named-checkconf" "$T/bin/apparmor_parser" "$T/bin/systemctl" "$T/bin/rootcmd" "$T/bin/getent" "$T/bin/chown" "$T/bin/stat" "$T/bin/usermod"
 export PATH="$T/bin:$PATH"
 
 ZONE=$(printf '%s\n' '$ORIGIN core.andrusonline.com.' '$TTL 3600' \
@@ -76,7 +83,7 @@ BROKEN=$(printf '%s\n' '$ORIGIN core.andrusonline.com.' 'broken IN A not-an-addr
 step() { bash "$STEP" "$@"; }
 env_for() { printf 'CORE_PEER=%s\n' "$1" > "$CORE_ENV"; }
 put_zone() { mkdir -p "$(dirname "$ZONE_COPY")"; printf '%s\n' "$1" > "$ZONE_COPY"; }
-reset() { rm -rf "$T/root"; rm -f "$T/checkconf_fail" "$T/zone-owner" "$T/core-members"; : > "$T/calls"; put_zone "$1"; }
+reset() { rm -rf "$T/root"; rm -f "$T/checkconf_fail" "$T/zone-owner" "$T/core-members"; : > "$T/calls"; put_zone "$1"; mkdir -p "$(dirname "$APP_PROFILE")"; : > "$APP_PROFILE"; }
 count() { grep -c "^$1" "$T/calls" || true; }
 
 # (1) The step is small, shellcheck-clean and rejects a bad or missing argument.
@@ -89,13 +96,19 @@ if step > /dev/null 2>&1; then fail "accepted no argument"; fi
 # (2) Fresh: plan names two writes and a restart and writes nothing; apply writes both files, checks them and restarts named.
 reset "$ZONE"
 env_for 10.10.0.3
-[ "$(step plan)" = "$(printf '%s\n' "would: give $ZONE_COPY to bind" 'would: add bind to group core' 'would: write /etc/bind/named.conf.options' 'would: write /etc/bind/named.conf.local' 'would: restart named' 'changes: 5')" ] \
-  || fail "plan on a fresh machine did not name the owner, the group, two writes and a restart"
-[ ! -e "$OPTIONS" ] && [ ! -e "$LOCAL" ] || fail "plan wrote a file"
+[ "$(step plan)" = "$(printf '%s\n' "would: give $ZONE_COPY to bind" 'would: add bind to group core' 'would: write /etc/bind/named.conf.options' 'would: write /etc/bind/named.conf.local' 'would: apparmor: allow named to read the zone folder' 'would: restart named' 'changes: 6')" ] \
+  || fail "plan on a fresh machine did not name the owner, the group, two writes, the AppArmor line and a restart"
+[ ! -e "$OPTIONS" ] && [ ! -e "$LOCAL" ] && [ ! -e "$APP_LOCAL" ] || fail "plan wrote a file"
+[ "$(count 'apparmor_parser')" -eq 0 ] || fail "plan ran apparmor_parser"
 [ "$(count systemctl)" -eq 0 ] && [ "$(count named-checkconf)" -eq 0 ] || fail "plan restarted named or ran checkconf"
 [ ! -e "$T/zone-owner" ] && [ ! -e "$T/core-members" ] || fail "plan changed the owner or the group"
-[ "$(step apply)" = "$(printf '%s\n' "done: give $ZONE_COPY to bind" 'done: add bind to group core' 'done: write /etc/bind/named.conf.options' 'done: write /etc/bind/named.conf.local' 'done: restart named' 'changes: 5')" ] \
-  || fail "apply on a fresh machine did not print the owner, the group, two writes and a restart with changes: 5"
+[ "$(step apply)" = "$(printf '%s\n' "done: give $ZONE_COPY to bind" 'done: add bind to group core' 'done: write /etc/bind/named.conf.options' 'done: write /etc/bind/named.conf.local' 'done: apparmor: allow named to read the zone folder' 'done: restart named' 'changes: 6')" ] \
+  || fail "apply on a fresh machine did not print the owner, the group, two writes, the AppArmor line and a restart with changes: 6"
+grep -Fxq '# stacks core: the zone folder' "$APP_LOCAL" || fail "AppArmor local file has no comment line"
+[ "$(grep -Fxc '/svr/core/data/zone/** r,' "$APP_LOCAL")" -eq 1 ] || fail "AppArmor local file does not hold the zone line once"
+grep -Fxq "root apparmor_parser -r $APP_PROFILE" "$T/calls" || fail "the AppArmor profile was not reloaded with -r"
+# named is restarted only after the profile is reloaded, so it picks up the new rule
+[ "$(grep -n '^root apparmor_parser' "$T/calls" | cut -d: -f1)" -lt "$(grep -n '^root systemctl restart named' "$T/calls" | cut -d: -f1)" ] || fail "named restarted before the AppArmor reload"
 [ "$(cat "$T/zone-owner")" = bind ] || fail "the zone copy is not owned by bind"
 [ "$(cat "$T/core-members")" = bind ] || fail "bind is not in group core"
 grep -Fq 'listen-on port 5353 { 127.0.0.1; };' "$OPTIONS" || fail "options do not listen on 127.0.0.1 port 5353"
@@ -116,6 +129,8 @@ grep -Fxq 'root systemctl restart named' "$T/calls" || fail "named was not resta
 [ "$(count systemctl)" -eq 2 ] || fail "rerun restarted named"
 [ "$(count named-checkconf)" -eq 1 ] || fail "rerun ran checkconf again"
 [ "$(count 'root chown')" -eq 1 ] && [ "$(count 'root usermod')" -eq 1 ] || fail "rerun gave the zone or the group again"
+[ "$(grep -Fxc '/svr/core/data/zone/** r,' "$APP_LOCAL")" -eq 1 ] || fail "rerun wrote the AppArmor line again"
+[ "$(count 'root apparmor_parser')" -eq 1 ] || fail "rerun reloaded the AppArmor profile again"
 
 # (4) A changed CORE_PEER rewrites only the options file, and names only that write and the restart.
 env_for 10.10.0.9
@@ -132,7 +147,7 @@ if step plan > /dev/null 2> "$T/err"; then fail "plan passed a zone that named-c
 grep -Fq 'broken record' "$T/err" || fail "plan did not show the checker's line"
 if step apply > "$T/out" 2> "$T/err"; then fail "apply passed a zone that named-checkzone rejected"; fi
 grep -Fq 'broken record' "$T/err" || fail "apply did not show the checker's line"
-[ ! -e "$OPTIONS" ] && [ ! -e "$LOCAL" ] || fail "a failing zone wrote a config file"
+[ ! -e "$OPTIONS" ] && [ ! -e "$LOCAL" ] && [ ! -e "$APP_LOCAL" ] || fail "a failing zone wrote a config file"
 [ "$(count systemctl)" -eq 0 ] || fail "a failing zone restarted named"
 
 # (6) A config that fails named-checkconf is an error, and named is not restarted.
@@ -148,16 +163,26 @@ reset "$ZONE"
 rm -f "$ZONE_COPY"
 # ST440: before 05-zone has copied the zone, plan names the same five changes a fresh apply makes.
 printf '%s\n' 'CORE_PEER=10.10.0.3' 'CORE_ZONE_URL=/unused' > "$CORE_ENV"
-[ "$(step plan | tail -n 1)" = "changes: 5" ] || fail "plan with no zone copy did not name changes: 5"
+[ "$(step plan | tail -n 1)" = "changes: 6" ] || fail "plan with no zone copy did not name changes: 6"
+[ "$(step plan | grep -Fxc 'would: apparmor: allow named to read the zone folder')" -eq 1 ] || fail "plan with no zone copy did not name the AppArmor line"
+[ ! -e "$APP_LOCAL" ] || fail "plan with no zone copy wrote the AppArmor file"
 [ ! -e "$T/zone-owner" ] && [ ! -e "$T/core-members" ] || fail "plan with no zone copy changed the owner or the group"
 env_for 10.10.0.3
 if step apply > /dev/null 2> "$T/err"; then fail "apply passed with no zone copy"; fi
 [ "$(wc -l < "$T/err")" -eq 1 ] || fail "missing zone copy did not print exactly one line"
-[ ! -e "$OPTIONS" ] || fail "missing zone copy wrote a file"
+[ ! -e "$OPTIONS" ] && [ ! -e "$APP_LOCAL" ] || fail "missing zone copy wrote a file"
 reset "$ZONE"
 printf '%s\n' 'CORE_ROLE=primary' > "$CORE_ENV"
 if step apply > /dev/null 2> "$T/err"; then fail "apply passed with CORE_PEER missing"; fi
 grep -Fq 'CORE_PEER' "$T/err" || fail "missing CORE_PEER did not name the key"
 [ ! -s "$T/calls" ] || fail "missing CORE_PEER still ran a command"
+
+# (8) A host without AppArmor (no profile file): no AppArmor line is written or reloaded, and the apply is the five changes it was before.
+reset "$ZONE"
+rm -f "$APP_PROFILE"
+env_for 10.10.0.3
+[ "$(step plan | tail -n 1)" = "changes: 5" ] || fail "a host without AppArmor did not plan changes: 5"
+[ "$(step apply | tail -n 1)" = "changes: 5" ] || fail "a host without AppArmor did not apply changes: 5"
+[ ! -e "$APP_LOCAL" ] && [ "$(count 'apparmor_parser')" -eq 0 ] || fail "a host without AppArmor touched AppArmor"
 
 echo "ok: core-bind.test"

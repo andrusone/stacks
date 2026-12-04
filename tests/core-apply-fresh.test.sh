@@ -40,6 +40,9 @@ stub "$T/bin/apt-get" '[ "$1" = install ] || exit 0; for a in "${@:2}"; do case 
 stub "$T/bin/ufw" 'if [ "$1" = status ]; then echo "Status: active"; cat "$STUB_DIR/ufw.rules" 2> /dev/null || true; else echo "$7/$9 ALLOW $3" >> "$STUB_DIR/ufw.rules"; fi'
 stub "$T/bin/systemctl" '[ "$*" = "enable --now core-zone-sync.timer" ] && { mkdir -p "$CORE_ROOT/etc/systemd/system/timers.target.wants"; ln -sfn ../core-zone-sync.timer "$CORE_ROOT/etc/systemd/system/timers.target.wants/core-zone-sync.timer"; }; exit 0'
 for t in named-checkconf named-checkzone unbound-checkconf; do stub "$T/tools/$t" 'exit 0'; done
+# ST450: AppArmor is on this host: the named profile exists; apparmor_parser is a stub, so no real profile loads.
+stub "$T/bin/apparmor_parser" 'echo "apparmor_parser $*" >> "$STUB_DIR/calls"'
+mkdir -p "$CORE_ROOT/etc/apparmor.d" && : > "$CORE_ROOT/etc/apparmor.d/usr.sbin.named"
 
 # The zone lives in a local bare repository, the origin CORE_ZONE_URL names.
 ZONE=db.core.andrusonline.com
@@ -66,7 +69,7 @@ bind="$(line_of 'done: write /etc/bind/named.conf.options' "$out")"
 [ -n "$copy" ] || fail "fresh apply did not copy the zone"
 [ -n "$bind" ] || fail "fresh apply did not write the BIND config"
 [ "$copy" -lt "$bind" ] || fail "the zone was copied after 20-bind ran"
-for line in 'done: clone ' 'done: install bind9-utils' 'done: restart named' 'done: restart unbound' \
+for line in 'done: clone ' 'done: install bind9-utils' 'done: restart named' 'done: restart unbound' 'done: apparmor: allow named to read the zone folder' \
   'done: allow 53/tcp from 10.10.0.0/16' 'done: write the zone-sync units, then enable core-zone-sync.timer' 'done: add bind to group core'; do
   grep -Fq "$line" <<< "$out" || fail "apply has no line: $line"
 done
@@ -76,6 +79,7 @@ own="$(line_of "done: give $CORE_ROOT/svr/core/data/zone/$ZONE to bind" "$out")"
 [ -n "$own" ] && [ "$own" -lt "$bind" ] || fail "20-bind did not give the zone copy to bind before writing the config"
 [ "$(cat "$T/zone-owner")" = bind ] || fail "the zone copy is not owned by bind"
 [ "$(cat "$T/core-members")" = bind ] || fail "bind is not in group core"
+grep -Fxq '/svr/core/data/zone/** r,' "$CORE_ROOT/etc/apparmor.d/local/usr.sbin.named" || fail "AppArmor local file does not hold the zone line"
 "$T/bin/rootcmd" test -r "$CORE_ROOT/svr/core/data/zone/$ZONE" || fail "the zone copy is not on disk after apply"
 
 # (2) A second apply and a plan both end changes: 0.
