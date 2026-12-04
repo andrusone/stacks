@@ -40,10 +40,10 @@ fi
 
 root="${CORE_ROOT:-}"
 zone_path="/svr/core/data/zone/$file"
-# In plan, 05-zone has not copied the zone yet: when the env names a zone origin, both lines are would: lines.
+# In plan, 05-zone has not copied the zone yet: when the env names a zone origin, the three would: lines are the change.
 if ! root_run test -r "$root$zone_path"; then
   [ "$mode" = plan ] && [ -n "$(env_value CORE_ZONE_URL)" ] || { echo "error: no zone file at $zone_path; the 05-zone step copies it" >&2; exit 1; }
-  printf '%s\n' 'would: write /etc/unbound/unbound.conf.d/core.conf' 'would: restart unbound' 'changes: 2'
+  printf '%s\n' 'would: stop unbound' 'would: write /etc/unbound/unbound.conf.d/core.conf' 'would: restart unbound' 'changes: 3'
   exit 0
 fi
 # shellcheck disable=SC2016
@@ -58,6 +58,7 @@ server:
 	interface: 127.0.0.1
 	interface: $addr
 	port: 53
+	do-ip6: no
 	access-control: $lan allow
 	access-control: 127.0.0.0/8 allow
 	access-control: 0.0.0.0/0 refuse
@@ -74,9 +75,14 @@ dst="$root/etc/unbound/unbound.conf.d/core.conf"
 n=0
 if ! cmp -s "$tmp/core.conf" "$dst" 2> /dev/null; then
   if [ "$mode" = plan ]; then
+    echo "would: stop unbound"
     echo "would: write /etc/unbound/unbound.conf.d/core.conf"
     echo "would: restart unbound"
   else
+    # ST442: the unbound package starts a default instance at install (no interface: means localhost, 127.0.0.1 and ::1 port 53),
+    # so stop it before the new config is written and start the one that reads it.
+    root_run systemctl stop unbound
+    echo "done: stop unbound"
     root_run mkdir -p "$(dirname "$dst")"
     root_run cp "$tmp/core.conf" "$dst"
     echo "done: write /etc/unbound/unbound.conf.d/core.conf"
@@ -84,6 +90,6 @@ if ! cmp -s "$tmp/core.conf" "$dst" 2> /dev/null; then
     root_run systemctl restart unbound
     echo "done: restart unbound"
   fi
-  n=2
+  n=3
 fi
 echo "changes: $n"

@@ -67,12 +67,18 @@ if step > /dev/null 2>&1; then fail "accepted no argument"; fi
 # (2) Fresh: plan names a write and a restart and writes nothing; apply writes the expected lines and restarts unbound.
 reset
 env_for 10.10.0.0/16 10.10.0.2
-[ "$(step plan)" = "$(printf '%s\n' 'would: write /etc/unbound/unbound.conf.d/core.conf' 'would: restart unbound' 'changes: 2')" ] \
-  || fail "plan on a fresh machine did not name a write and a restart"
+[ "$(step plan)" = "$(printf '%s\n' 'would: stop unbound' 'would: write /etc/unbound/unbound.conf.d/core.conf' 'would: restart unbound' 'changes: 3')" ] \
+  || fail "plan on a fresh machine did not name a stop, a write and a restart"
 [ ! -e "$CONF" ] || fail "plan wrote the config"
 [ "$(count systemctl)" -eq 0 ] || fail "plan restarted unbound"
-[ "$(step apply)" = "$(printf '%s\n' 'done: write /etc/unbound/unbound.conf.d/core.conf' 'done: restart unbound' 'changes: 2')" ] \
-  || fail "apply on a fresh machine did not print a write and a restart with changes: 2"
+[ "$(step apply)" = "$(printf '%s\n' 'done: stop unbound' 'done: write /etc/unbound/unbound.conf.d/core.conf' 'done: restart unbound' 'changes: 3')" ] \
+  || fail "apply on a fresh machine did not print a stop, a write and a restart with changes: 3"
+grep -Fxq '	do-ip6: no' "$CONF" || fail "IPv6 is not off for unbound"
+grep -q '::1' "$CONF" && fail "the config still names ::1"
+# The package's default instance is stopped before the config is copied into place.
+stop_at="$(grep -nFx 'root systemctl stop unbound' "$T/calls" | head -n 1 | cut -d: -f1)"
+copy_at="$(grep -nF 'root cp ' "$T/calls" | head -n 1 | cut -d: -f1)"
+[ -n "$stop_at" ] && [ -n "$copy_at" ] && [ "$stop_at" -lt "$copy_at" ] || fail "unbound was not stopped before the config was written"
 grep -Fxq '	interface: 127.0.0.1' "$CONF" || fail "no interface 127.0.0.1"
 grep -Fxq '	interface: 10.10.0.2' "$CONF" || fail "no interface for the node address"
 grep -Fxq '	port: 53' "$CONF" || fail "port is not 53"
@@ -90,12 +96,12 @@ grep -Fxq 'root systemctl restart unbound' "$T/calls" || fail "unbound was not r
 # (3) A rerun and the plan after it end changes: 0 and do not restart unbound again.
 [ "$(step apply)" = "changes: 0" ] || fail "rerun apply did not end changes: 0"
 [ "$(step plan)" = "changes: 0" ] || fail "plan after rerun did not end changes: 0"
-[ "$(count systemctl)" -eq 2 ] || fail "rerun restarted unbound"
+[ "$(count systemctl)" -eq 3 ] || fail "rerun stopped or restarted unbound"
 
 # (4) With no CORE_ADDR the node address is the source of the route to 1.1.1.1.
 reset
 env_for 10.10.0.0/16
-[ "$(step apply)" = "$(printf '%s\n' 'done: write /etc/unbound/unbound.conf.d/core.conf' 'done: restart unbound' 'changes: 2')" ] \
+[ "$(step apply)" = "$(printf '%s\n' 'done: stop unbound' 'done: write /etc/unbound/unbound.conf.d/core.conf' 'done: restart unbound' 'changes: 3')" ] \
   || fail "apply without CORE_ADDR did not write the config"
 grep -Fxq '	interface: 10.10.0.2' "$CONF" || fail "the node address was not read from the route"
 grep -q '^ip -4 route get 1.1.1.1' "$T/calls" || fail "the route was not asked for"
@@ -132,8 +138,8 @@ reset
 env_for 10.10.0.0/16 10.10.0.2
 step apply > /dev/null
 env_for 10.20.0.0/16 10.10.0.2
-[ "$(step apply)" = "$(printf '%s\n' 'done: write /etc/unbound/unbound.conf.d/core.conf' 'done: restart unbound' 'changes: 2')" ] \
-  || fail "a changed CORE_LAN did not rewrite and restart"
+[ "$(step apply)" = "$(printf '%s\n' 'done: stop unbound' 'done: write /etc/unbound/unbound.conf.d/core.conf' 'done: restart unbound' 'changes: 3')" ] \
+  || fail "a changed CORE_LAN did not stop, rewrite and restart"
 grep -Fxq '	access-control: 10.20.0.0/16 allow' "$CONF" || fail "the new CORE_LAN is not in the config"
 
 # (9) A missing zone copy is one line and nothing is written.
