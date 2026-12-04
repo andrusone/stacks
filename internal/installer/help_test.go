@@ -11,11 +11,11 @@ import (
 )
 
 func TestStacksDir(t *testing.T) {
-	if got := StacksDir("/x/stacks", "/home/u"); got != "/x/stacks" {
+	if got := StacksDir("/x/stacks", "/clone"); got != "/x/stacks" {
 		t.Errorf("env set: got %q", got)
 	}
-	want := filepath.Join("/home/u", "src", "stacks", "stacks")
-	if got := StacksDir("", "/home/u"); got != want {
+	want := filepath.Join("/clone", "stacks")
+	if got := StacksDir("", "/clone"); got != want {
 		t.Errorf("env unset: got %q, want %q", got, want)
 	}
 }

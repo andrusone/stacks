@@ -264,17 +264,18 @@ func TestPreflightNotCalledByOtherPaths(t *testing.T) {
 	}
 }
 
-// realEnv names this machine's paths from the home folder.
+// realEnv names this machine's paths from the clone folder.
 func TestRealEnvPaths(t *testing.T) {
 	t.Setenv("STACKS_DIR", "")
-	e := realEnv("/home/tester")
-	if e.Stacks != "/home/tester/src/stacks/stacks" {
+	clone := t.TempDir()
+	e := realEnv(clone)
+	if e.Stacks != filepath.Join(clone, "stacks") {
 		t.Errorf("Stacks = %q", e.Stacks)
 	}
 	if e.Cfg.SvrDir != "/svr" || e.Cfg.RecordsDir != "/var/lib/stacks" || e.Cfg.EnvDir != "/etc/stacks" {
 		t.Errorf("Cfg = %+v", e.Cfg)
 	}
-	if e.Cfg.CloneDir != "/home/tester/src/stacks" || e.Cfg.MountsPath != "/proc/self/mounts" {
+	if e.Cfg.CloneDir != clone || e.Cfg.MountsPath != "/proc/self/mounts" {
 		t.Errorf("Cfg = %+v", e.Cfg)
 	}
 	if e.Pre.OSReleasePath != "/etc/os-release" || e.Pre.LockPath != "/tmp/setup-stacks.lock" {
