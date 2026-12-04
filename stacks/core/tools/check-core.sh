@@ -20,7 +20,7 @@ t "BIND answers the zone SOA directly on 127.0.0.1:5353, authoritative (aa)" \
 t "BIND does not listen on port 53" "! ss -lntup | grep -E ':53 ' | grep -q named"
 t "Unbound answers the zone SOA on 127.0.0.1:53 (via the stub to BIND)" \
   "dig +short @127.0.0.1 $Z SOA | grep -q ns1.$Z"
-t "Unbound resolves a public name (recursion works)" "dig +short +time=5 @127.0.0.1 example.com A | grep -q '[0-9]'"
+t "Unbound resolves a public name (recursion works)" "dig +short +time=5 @127.0.0.1 example.com A | grep -Eq '^([0-9]{1,3}[.]){3}[0-9]{1,3}$'"
 t "Unbound validates DNSSEC: a signed name sets ad" "dig +dnssec +time=5 @127.0.0.1 cloudflare.com A | grep -q 'flags:.* ad'"
 t "Unbound rejects a broken DNSSEC name (SERVFAIL)" "dig +time=5 @127.0.0.1 dnssec-failed.org A | grep -q SERVFAIL"
 t "chrony is synchronised (Leap status Normal)" "chronyc tracking | grep -q 'Leap status *: Normal'"
