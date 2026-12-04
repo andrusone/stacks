@@ -18,20 +18,39 @@ ZONE_FILE=db.core.andrusonline.com
 ZONE_COPY="$T/root/svr/core/data/zone/$ZONE_FILE"
 CONF="$T/root/etc/unbound/unbound.conf.d/core.conf"
 
-# unbound-checkconf: fails when $STUB_DIR/checkconf_fail exists; logs the file it was given.
+# unbound-checkconf: fails when $STUB_DIR/checkconf_fail exists; logs the file it was given (its last argument, as with -o options).
 cat > "$T/bin/unbound-checkconf" <<'STUB'
 #!/usr/bin/env bash
 echo "unbound-checkconf $*" >> "$STUB_DIR/calls"
-if [ -f "$STUB_DIR/checkconf_fail" ]; then echo "$1: stub error: bad option" >&2; exit 1; fi
+f="${*: -1}"
+if [ -f "$STUB_DIR/checkconf_fail" ]; then echo "$f: stub error: bad option" >&2; exit 1; fi
 # Like the real checker: a stub-addr on localhost is only used when do-not-query-localhost is no (ST444).
-if grep -q 'stub-addr: 127.0.0.1' "$1" && ! grep -Fxq '	do-not-query-localhost: no' "$1"; then
-  echo "$1: warning: stub-addr: '127.0.0.1@5353' is specified for stub-zone, but do-not-query-localhost: yes means that the address will not be used for lookups." >&2
+if grep -q 'stub-addr: 127.0.0.1' "$f" && ! grep -Fxq '	do-not-query-localhost: no' "$f"; then
+  echo "$f: warning: stub-addr: '127.0.0.1@5353' is specified for stub-zone, but do-not-query-localhost: yes means that the address will not be used for lookups." >&2
 fi
-echo "$1: no errors"
+echo "$f: no errors"
 STUB
+# systemctl: a restart fails while $STUB_DIR/restart_fail exists (ST448).
 cat > "$T/bin/systemctl" <<'STUB'
 #!/usr/bin/env bash
 echo "systemctl $*" >> "$STUB_DIR/calls"
+if [ "$*" = "restart unbound" ] && [ -f "$STUB_DIR/restart_fail" ]; then exit 1; fi
+STUB
+# ss (ST448): shows a rogue listener on [::1]:53 for the first $STUB_DIR/ss_held calls (none when the file is absent); counts its calls in ss_polls.
+cat > "$T/bin/ss" <<'STUB'
+#!/usr/bin/env bash
+echo "ss $*" >> "$STUB_DIR/calls"
+n=$(( $(cat "$STUB_DIR/ss_polls" 2> /dev/null || echo 0) + 1 ))
+echo "$n" > "$STUB_DIR/ss_polls"
+if [ "$n" -le "$(cat "$STUB_DIR/ss_held" 2> /dev/null || echo 0)" ]; then
+  echo 'tcp LISTEN 0 4096 [::1]:53 [::]:* users:(("rogue",pid=4242,fd=5))'
+fi
+STUB
+# journalctl (ST448): one fixed line, so the test can see the journal tail is printed.
+cat > "$T/bin/journalctl" <<'STUB'
+#!/usr/bin/env bash
+echo "journalctl $*" >> "$STUB_DIR/calls"
+echo "journal: unbound stub line"
 STUB
 # ip: prints the route to 1.1.1.1 through 10.10.0.2 unless $STUB_DIR/ip_fail exists.
 cat > "$T/bin/ip" <<'STUB'
@@ -45,8 +64,9 @@ cat > "$T/bin/rootcmd" <<'STUB'
 echo "root $*" >> "$STUB_DIR/calls"
 exec "$@"
 STUB
-chmod +x "$T/bin/unbound-checkconf" "$T/bin/systemctl" "$T/bin/ip" "$T/bin/rootcmd"
+chmod +x "$T/bin/unbound-checkconf" "$T/bin/systemctl" "$T/bin/ip" "$T/bin/rootcmd" "$T/bin/ss" "$T/bin/journalctl"
 export PATH="$T/bin:$PATH"
+export CORE_WAIT=0 # ST448: the port-53 poll sleeps this long between tries; no real waiting in tests
 
 ZONE=$(printf '%s\n' '$ORIGIN core.andrusonline.com.' '$TTL 3600' \
   '@ IN SOA ns1.core.andrusonline.com. hostmaster.core.andrusonline.com. 1 3600 900 604800 300' \
@@ -58,7 +78,7 @@ env_for() {
   printf 'CORE_LAN=%s\n' "$1" > "$CORE_ENV"
   if [ -n "${2:-}" ]; then printf 'CORE_ADDR=%s\n' "$2" >> "$CORE_ENV"; fi
 }
-reset() { rm -rf "$T/root"; rm -f "$T/checkconf_fail" "$T/ip_fail"; : > "$T/calls"; mkdir -p "$(dirname "$ZONE_COPY")"; printf '%s\n' "$ZONE" > "$ZONE_COPY"; }
+reset() { rm -rf "$T/root"; rm -f "$T/checkconf_fail" "$T/ip_fail" "$T/restart_fail" "$T/ss_held" "$T/ss_polls"; : > "$T/calls"; mkdir -p "$(dirname "$ZONE_COPY")"; printf '%s\n' "$ZONE" > "$ZONE_COPY"; }
 count() { grep -c "^$1" "$T/calls" || true; }
 
 # (1) The step is small, shellcheck-clean and rejects a bad or missing argument.
@@ -98,10 +118,13 @@ grep -q '^unbound-checkconf ' "$T/calls" || fail "the config was not checked"
 grep -Fxq 'root systemctl enable unbound' "$T/calls" || fail "unbound was not enabled through CORE_SUDO"
 grep -Fxq 'root systemctl restart unbound' "$T/calls" || fail "unbound was not restarted through CORE_SUDO"
 
-# (3) A rerun and the plan after it end changes: 0 and do not restart unbound again.
+# (3) A rerun and the plan after it end changes: 0, do not stop or restart unbound, and make no ss call (ST448: no wait either).
+[ "$(count ss)" -eq 1 ] || fail "a free port 53 on a fresh apply was not checked exactly once"
+: > "$T/calls"
 [ "$(step apply)" = "changes: 0" ] || fail "rerun apply did not end changes: 0"
 [ "$(step plan)" = "changes: 0" ] || fail "plan after rerun did not end changes: 0"
-[ "$(count systemctl)" -eq 3 ] || fail "rerun stopped or restarted unbound"
+[ "$(count systemctl)" -eq 0 ] || fail "rerun stopped or restarted unbound"
+[ "$(count ss)" -eq 0 ] || fail "rerun checked port 53"
 
 # (4) With no CORE_ADDR the node address is the source of the route to 1.1.1.1.
 reset
@@ -163,5 +186,39 @@ rm -f "$ZONE_COPY"
 if step apply > /dev/null 2> "$T/err"; then fail "apply passed with no zone copy"; fi
 [ "$(wc -l < "$T/err")" -eq 1 ] || fail "missing zone copy did not print exactly one line"
 [ ! -e "$CONF" ] || fail "missing zone copy wrote the config"
+
+# (10a) ST448: a rogue listener on ::1 port 53 for 3 polls, then free: the wait adds no output, the step restarts and counts 3.
+reset
+env_for 10.10.0.0/16 10.10.0.2
+echo 3 > "$T/ss_held"
+[ "$(step apply 2> "$T/err")" = "$(printf '%s\n' 'done: stop unbound' 'done: write /etc/unbound/unbound.conf.d/core.conf' 'done: restart unbound' 'changes: 3')" ] \
+  || fail "apply that waited out a rogue listener did not print the usual lines with changes: 3"
+[ ! -s "$T/err" ] || fail "the wait printed to stderr"
+[ "$(count ss)" -eq 4 ] || fail "the wait did not poll until port 53 was free (4 polls for 3 held)"
+[ "$(count 'systemctl restart')" -eq 1 ] || fail "the restart did not follow the free port"
+
+# (10b) ST448: held for every poll: exit 1, the holder is named, nothing is restarted, and the config is not written, so a rerun tries again.
+reset
+env_for 10.10.0.0/16 10.10.0.2
+echo 99 > "$T/ss_held"
+if step apply > /dev/null 2> "$T/err"; then fail "apply passed with port 53 held on every poll"; fi
+grep -Fq 'error: port 53 is held by: tcp LISTEN 0 4096 [::1]:53' "$T/err" || fail "the error does not name the holder"
+grep -Fq 'rogue' "$T/err" || fail "the error does not name the process holding port 53"
+[ "$(count ss)" -eq 10 ] || fail "the wait did not poll 10 times"
+[ "$(count 'systemctl restart')" -eq 0 ] || fail "unbound was restarted while port 53 was held"
+[ ! -e "$CONF" ] || fail "a held port 53 left the config written, so a rerun would see changes: 0"
+rm -f "$T/ss_held"
+[ "$(step apply)" = "$(printf '%s\n' 'done: stop unbound' 'done: write /etc/unbound/unbound.conf.d/core.conf' 'done: restart unbound' 'changes: 3')" ] \
+  || fail "a rerun after port 53 was freed did not apply"
+
+# (10c) ST448: a failing restart prints unbound's diagnostics, each line prefixed unbound:, and the journal tail, then exits 1.
+reset
+env_for 10.10.0.0/16 10.10.0.2
+touch "$T/restart_fail"
+if step apply > /dev/null 2> "$T/err"; then fail "apply passed when the restart failed"; fi
+grep -Fq 'unbound: /' "$T/err" || fail "the checker's view of the config was not printed"
+grep -Fq 'unbound: journal: unbound stub line' "$T/err" || fail "the journal tail was not printed"
+grep -Fq 'error: 30-unbound failed: unbound did not start' "$T/err" || fail "the failed start was not named"
+if grep -qv '^unbound: \|^error: 30-unbound failed' "$T/err"; then fail "a diagnostic line lacks the unbound: prefix"; fi
 
 echo "ok: core-unbound.test"
