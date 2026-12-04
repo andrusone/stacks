@@ -89,7 +89,7 @@ count() { grep -c "^$1" "$T/calls" || true; }
 
 # (1) The step is small, shellcheck-clean and rejects a bad or missing argument.
 [ -x "$STEP" ] || fail "20-bind is not executable"
-[ "$(wc -l < "$STEP")" -le 123 ] || fail "20-bind is over 123 lines"  # ST456: 120 before, plus the plan notes (three lines)
+[ "$(wc -l < "$STEP")" -le 120 ] || fail "20-bind is over 120 lines"
 shellcheck "$STEP" || fail "shellcheck on 20-bind"
 if step bogus > /dev/null 2>&1; then fail "accepted a bogus argument"; fi
 if step > /dev/null 2>&1; then fail "accepted no argument"; fi
