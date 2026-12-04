@@ -10,7 +10,8 @@ case "${1:-}" in
 esac
 
 SUDO="${MON_SUDO-sudo}"
-root_run() { ${SUDO:+"$SUDO"} "$@"; }
+sudo_n=; [ "$mode" = plan ] && [ "$SUDO" = sudo ] && sudo_n=-n  # ST421: plan asks the default sudo with -n; no cached login is one blocked line
+root_run() { if [ -n "$sudo_n" ]; then "$SUDO" -n "$@"; else ${SUDO:+"$SUDO"} "$@"; fi; }
 unit="gatus.service"
 port=8080
 lan="10.10.0.0/16"
@@ -30,6 +31,7 @@ if ! systemctl is-active --quiet "$unit"; then
   fi
   n=$((n + 1))
 fi
+[ "$mode" = plan ] && [ "$SUDO" = sudo ] && ! "$SUDO" -n true 2> /dev/null && { echo "blocked: needs sudo to read ufw status" >&2; exit 1; }
 if ! rule_ok; then
   if [ "$mode" = plan ]; then
     echo "would: allow $port/tcp from $lan"

@@ -36,10 +36,12 @@ UNIT
 
 # Root commands go through MON_SUDO (default sudo, empty means none), as in 30-config: the read, the write and systemctl.
 SUDO="${MON_SUDO-sudo}"
-root_run() { ${SUDO:+"$SUDO"} "$@"; }
+sudo_n=; [ "$mode" = plan ] && [ "$SUDO" = sudo ] && sudo_n=-n  # ST421: plan asks the default sudo with -n; no cached login is one blocked line
+root_run() { if [ -n "$sudo_n" ]; then "$SUDO" -n "$@"; else ${SUDO:+"$SUDO"} "$@"; fi; }
 enabled() { command -v systemctl >/dev/null 2>&1 && systemctl is-enabled --quiet "$unit" 2>/dev/null; }
 
 n=0
+[ "$mode" = plan ] && [ "$SUDO" = sudo ] && ! "$SUDO" -n true 2> /dev/null && { echo "blocked: needs sudo to read $path" >&2; exit 1; }
 if ! root_run test -f "$path" || ! expected | root_run cmp -s - "$path"; then
   if [ "$mode" = plan ]; then
     echo "would: write unit $path"

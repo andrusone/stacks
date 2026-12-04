@@ -14,7 +14,8 @@ env_file="${CORE_ENV:-/etc/stacks/core.env}"
 root="${CORE_ROOT-}"
 path="$root/etc/chrony/conf.d/core.conf"
 SUDO="${CORE_SUDO-sudo}"
-root_run() { ${SUDO:+"$SUDO"} "$@"; }
+sudo_n=; [ "$mode" = plan ] && [ "$SUDO" = sudo ] && sudo_n=-n  # ST421: plan asks the default sudo with -n; no cached login is one blocked line
+root_run() { if [ -n "$sudo_n" ]; then "$SUDO" -n "$@"; else ${SUDO:+"$SUDO"} "$@"; fi; }
 
 # A missing file or no CORE_LAN line leaves lan empty, which the check below refuses with one line.
 lan="$(grep -h '^CORE_LAN=' "$env_file" 2> /dev/null | tail -n 1 | cut -d= -f2- | tr -d "\"'" || true)"
@@ -30,6 +31,7 @@ expected() {
 }
 
 n=0
+[ "$mode" = plan ] && [ "$SUDO" = sudo ] && ! "$SUDO" -n true 2> /dev/null && { echo "blocked: needs sudo to read $path" >&2; exit 1; }
 if ! root_run test -f "$path" || ! expected | root_run cmp -s - "$path"; then
   if [ "$mode" = plan ]; then
     echo "would: write $path, then restart chrony"

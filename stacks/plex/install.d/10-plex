@@ -32,7 +32,8 @@ want_sha="$(envval PLEX_DEB_SHA256 "$PIN_SHA256")"
 root="${PLEX_ROOT-}"
 dropin="$root/etc/systemd/system/plexmediaserver.service.d/stack.conf"
 read -ra sudo_words <<< "${PLEX_SUDO-sudo}"
-root_run() { "${sudo_words[@]}" "$@"; }
+sudo_n=; [ "$mode" = plan ] && [ "${sudo_words[0]:-}" = sudo ] && [[ " ${sudo_words[*]} " != *" -n "* ]] && sudo_n=-n  # ST421: plan asks the default sudo with -n; no cached login is one blocked line
+root_run() { if [ -n "$sudo_n" ]; then "${sudo_words[@]}" -n "$@"; else "${sudo_words[@]+"${sudo_words[@]}"}" "$@"; fi; }
 # change: a root command that must work; its output is hidden and its failure is one line.
 change() { root_run "$@" > /dev/null 2>&1 || fail "could not run: $*"; }
 
@@ -65,6 +66,7 @@ if [ "$installed" != "$PIN_VERSION" ]; then
   fi
 fi
 
+[ "$mode" = plan ] && [ "${sudo_words[0]:-}" = sudo ] && ! "${sudo_words[@]}" -n true 2> /dev/null && { echo "blocked: needs sudo to read $dropin" >&2; exit 1; }
 if ! root_run test -f "$dropin" || ! expected_conf | root_run cmp -s - "$dropin"; then
   n=$((n + 1))
   if [ "$mode" = plan ]; then

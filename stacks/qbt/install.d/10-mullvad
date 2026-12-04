@@ -24,7 +24,8 @@ keyring="$root/usr/share/keyrings/mullvad-keyring.asc"
 list="$root/etc/apt/sources.list.d/mullvad.list"
 list_text="deb [signed-by=/usr/share/keyrings/mullvad-keyring.asc] https://repository.mullvad.net/deb/stable stable main"
 read -r -a sudo_words <<< "${QBT_SUDO-sudo}" || true
-root_run() { "${sudo_words[@]+"${sudo_words[@]}"}" "$@"; }
+sudo_n=; [ "$mode" = plan ] && [ "${sudo_words[0]:-}" = sudo ] && [[ " ${sudo_words[*]} " != *" -n "* ]] && sudo_n=-n  # ST421: plan asks the default sudo with -n; no cached login is one blocked line
+root_run() { if [ -n "$sudo_n" ]; then "${sudo_words[@]}" -n "$@"; else "${sudo_words[@]+"${sudo_words[@]}"}" "$@"; fi; }
 # run ARGS: a root command that must work; its output is hidden and its failure is one line.
 run() { root_run "$@" > /dev/null 2>&1 || fail "could not run: $*"; }
 
@@ -48,6 +49,7 @@ act() {
 }
 # q ARGS: a read-only mullvad query; its output is kept, a failure reads as an empty answer.
 q() { root_run mullvad "$@" 2> /dev/null || true; }
+[ "$mode" = plan ] && [ "${sudo_words[0]:-}" = sudo ] && ! "${sudo_words[@]}" -n true 2> /dev/null && { echo "blocked: needs sudo to read mullvad settings" >&2; exit 1; }
 
 # 1. The key: fetched only when missing; refused with one line, and nothing else runs, unless its primary fingerprint matches.
 if [ ! -f "$keyring" ]; then

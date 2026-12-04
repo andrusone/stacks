@@ -29,7 +29,8 @@ done
 
 root="${PLEX_ROOT-}"
 read -r -a sudo_cmd <<< "${PLEX_SUDO-sudo}" || true
-root_run() { "${sudo_cmd[@]+"${sudo_cmd[@]}"}" "$@"; }
+sudo_n=; [ "$mode" = plan ] && [ "${sudo_cmd[0]:-}" = sudo ] && [[ " ${sudo_cmd[*]} " != *" -n "* ]] && sudo_n=-n  # ST421: plan asks the default sudo with -n; no cached login is one blocked line
+root_run() { if [ -n "$sudo_n" ]; then "${sudo_cmd[@]}" -n "$@"; else "${sudo_cmd[@]+"${sudo_cmd[@]}"}" "$@"; fi; }
 cfg="$root/svr/plex/config/kometa.yml"
 unit_dir="$root/etc/systemd/system"
 state="$root/svr/plex/data/kometa-state"
@@ -98,6 +99,7 @@ put_unit() { # UNIT PATH: writes the unit's text to PATH
 make_state() { root_run mkdir -p "$state"; root_run chown kometa "$state"; }
 
 # The config is written only when absent: an existing one is never overwritten.
+[ "$mode" = plan ] && [ "${sudo_cmd[0]:-}" = sudo ] && ! "${sudo_cmd[@]}" -n true 2> /dev/null && { echo "blocked: needs sudo to read $cfg" >&2; exit 1; }
 if ! root_run test -e "$cfg"; then act "write $cfg (0640, root:kometa)" write_config; fi
 
 # A unit is written only when it differs; any unit change needs daemon-reload before the timer is enabled.
