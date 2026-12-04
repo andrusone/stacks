@@ -27,9 +27,7 @@ type BlockerInput struct {
 func Blockers(in BlockerInput) []string {
 	var out []string
 	out = append(out, envBlockers(in)...)
-	if line := cloneBlocker(in.CloneDir); line != "" {
-		out = append(out, line)
-	}
+	out = append(out, cloneLines(in.CloneDir)...)
 	if line := mountBlocker(in.SvrDir, in.MountsPath); line != "" {
 		out = append(out, line)
 	}
@@ -86,16 +84,39 @@ func keysWithValues(data []byte) map[string]bool {
 	return have
 }
 
-// cloneBlocker reports uncommitted changes in the stacks clone; "" when the clone is clean.
-func cloneBlocker(dir string) string {
+// maxListed is how many changed paths a blocked: line names before "and n more" (SI-FR-06).
+const maxListed = 10
+
+// cloneLines reads the stacks clone's status. Tracked changes (modified, deleted or staged) block: one blocked:
+// line names up to maxListed of them. An untracked path never blocks; it gets one note: line. Clean gives nothing.
+func cloneLines(dir string) []string {
 	out, err := exec.Command("git", "-C", dir, "status", "--porcelain").Output()
 	if err != nil {
-		return fmt.Sprintf("blocked: cannot read the stacks clone %s: %v", dir, err)
+		return []string{fmt.Sprintf("blocked: cannot read the stacks clone %s: %v", dir, err)}
 	}
-	if len(bytes.TrimSpace(out)) == 0 {
-		return ""
+	var tracked, notes []string
+	for _, l := range strings.Split(string(bytes.TrimRight(out, "\n")), "\n") {
+		switch {
+		case len(l) < 4:
+			continue // blank line; porcelain is "XY path"
+		case strings.HasPrefix(l, "?? "):
+			notes = append(notes, fmt.Sprintf("note: untracked in %s: %s", dir, l[3:]))
+		default:
+			tracked = append(tracked, l[3:])
+		}
 	}
-	return fmt.Sprintf("blocked: the stacks clone %s has uncommitted changes; commit or discard them", dir)
+	if len(tracked) == 0 {
+		return notes
+	}
+	listed := tracked
+	more := ""
+	if len(listed) > maxListed {
+		more = fmt.Sprintf(", and %d more", len(listed)-maxListed)
+		listed = listed[:maxListed]
+	}
+	blocked := fmt.Sprintf("blocked: the stacks clone %s has uncommitted changes; commit or discard them: %s%s",
+		dir, strings.Join(listed, ", "), more)
+	return append([]string{blocked}, notes...)
 }
 
 // mountBlocker reports a dir that is not the second field of a line in the mounts file; "" when it is mounted.
