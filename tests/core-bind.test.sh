@@ -89,7 +89,7 @@ count() { grep -c "^$1" "$T/calls" || true; }
 
 # (1) The step is small, shellcheck-clean and rejects a bad or missing argument.
 [ -x "$STEP" ] || fail "20-bind is not executable"
-[ "$(wc -l < "$STEP")" -le 120 ] || fail "20-bind is over 120 lines"
+[ "$(wc -l < "$STEP")" -le 123 ] || fail "20-bind is over 123 lines"  # ST456: 120 before, plus the plan notes (three lines)
 shellcheck "$STEP" || fail "shellcheck on 20-bind"
 if step bogus > /dev/null 2>&1; then fail "accepted a bogus argument"; fi
 if step > /dev/null 2>&1; then fail "accepted no argument"; fi
@@ -191,5 +191,18 @@ env_for 10.10.0.3
 [ "$(step plan | tail -n 1)" = "changes: 5" ] || fail "a host without AppArmor did not plan changes: 5"
 [ "$(step apply | tail -n 1)" = "changes: 5" ] || fail "a host without AppArmor did not apply changes: 5"
 [ ! -e "$APP_LOCAL" ] && [ "$(count 'apparmor_parser')" -eq 0 ] || fail "a host without AppArmor touched AppArmor"
+
+# (9) ST456: named-checkzone not installed yet (bind9-utils comes from 10-packages, after this step's plan): plan notes it, exits 0 and names the same six changes; apply still stops before any write.
+reset "$ZONE"
+env_for 10.10.0.3
+mv "$T/bin/named-checkzone" "$T/bin/named-checkzone.off"
+out="$(step plan)" || fail "plan with named-checkzone absent did not exit 0"
+grep -Fxq 'note: named-checkzone is not installed yet; the zone is checked after 10-packages' <<< "$out" || fail "plan with named-checkzone absent did not print the note"
+[ "$(tail -n 1 <<< "$out")" = "changes: 6" ] || fail "plan with named-checkzone absent did not end changes: 6"
+[ ! -e "$OPTIONS" ] && [ ! -e "$LOCAL" ] || fail "plan with named-checkzone absent wrote a file"
+if step apply > /dev/null 2> "$T/err"; then fail "apply passed with named-checkzone absent"; fi
+grep -Fq 'error: named-checkzone is missing' "$T/err" || fail "apply with named-checkzone absent did not say it is missing"
+[ ! -e "$OPTIONS" ] && [ ! -e "$LOCAL" ] && [ "$(count systemctl)" -eq 0 ] || fail "apply with named-checkzone absent wrote a file or restarted named"
+mv "$T/bin/named-checkzone.off" "$T/bin/named-checkzone"
 
 echo "ok: core-bind.test"

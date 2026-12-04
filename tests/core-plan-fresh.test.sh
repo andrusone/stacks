@@ -63,4 +63,11 @@ for step in 20-bind 30-unbound; do
   grep -Fq 'no zone file' "$T/err" || fail "$step apply did not say no zone file"
 done
 
+# (4) ST456: an empty machine (CORE_ROOT with no files) and no named or unbound checker yet: the whole plan still exits 0 and ends with its change count.
+for tool in named-checkzone named-checkconf unbound-checkconf; do mv "$T/bin/$tool" "$T/bin/$tool.off"; done
+empty="$T/empty"; mkdir -p "$empty"
+out="$(CORE_ROOT="$empty" bash "$STEP" plan)" || fail "the empty-machine plan did not exit 0 with the checkers absent"
+[ "$(tail -n 1 <<< "$out")" = "changes: 20" ] || fail "the empty-machine plan does not end changes: 20 (got: $(tail -n 1 <<< "$out"))"
+for tool in named-checkzone named-checkconf unbound-checkconf; do mv "$T/bin/$tool.off" "$T/bin/$tool"; done
+
 echo "ok: core-plan-fresh.test"
