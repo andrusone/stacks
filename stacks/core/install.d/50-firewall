@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# CORE-FR-07 (ST401): ufw lets in DNS and time from CORE_LAN and admin SSH from CORE_ADMIN, and nothing else.
-# Usage: 50-firewall plan|apply. Prints one would: or done: line per rule and ends "changes: n".
-# Reads CORE_LAN and CORE_ADMIN from CORE_ENV (default /etc/stacks/core.env), never sourced. It never enables ufw, sets its default or deletes a rule.
-# Root commands go through CORE_SUDO (default sudo, empty means none).
+# CORE-FR-07 (ST401, ST460): ufw allows admin SSH from CORE_ADMIN, then DNS and time from CORE_LAN, then sets its default for
+# incoming to deny and enables itself, in that order. Usage: 50-firewall plan|apply. Prints one would: or done: line per change
+# and ends "changes: n". Reads CORE_LAN and CORE_ADMIN from CORE_ENV (default /etc/stacks/core.env), never sourced.
+# It never deletes a rule or resets ufw. Root commands go through CORE_SUDO (default sudo, empty means none).
 set -euo pipefail
 
 case "${1:-}" in
@@ -30,29 +30,32 @@ admin="$(env_value CORE_ADMIN)"
 [ -n "$admin" ] || { echo "error: CORE_ADMIN is not set in $ENV_FILE" >&2; exit 1; }
 
 [ "$mode" = plan ] && [ "$SUDO" = sudo ] && ! "$SUDO" -n true 2> /dev/null && { echo "blocked: needs sudo to read ufw status" >&2; exit 1; }
-# ST456: 10-packages does not install ufw, so a plan on a fresh node notes it and names the rules it would add.
-if command -v ufw > /dev/null; then status="$(root_run ufw status)"
+# ST456: 10-packages does not install ufw, so a plan on a fresh node notes it and names the changes it would make.
+if command -v ufw > /dev/null; then status="$(root_run ufw status verbose)"
 elif [ "$mode" = plan ]; then echo "note: ufw is not installed yet; the rules are checked after 10-packages"; status=""
 else echo "error: ufw is missing; 10-packages does not install it" >&2; exit 1; fi
 
 n=0
-# ensure <port/proto> <source>: a rule is in place when ufw status lists the port and protocol ALLOW from the source.
+# act TEXT CMD...: one change. Plan prints it as would:; apply runs CMD and prints it as done:.
+act() {
+  n=$((n + 1))
+  if [ "$mode" = plan ]; then echo "would: $1"; return 0; fi
+  root_run "${@:2}" > /dev/null
+  echo "done: $1"
+}
+# ensure <port/proto> <source>: a rule is in place when ufw status lists the port and protocol ALLOW from the source (with or without IN).
 ensure() {
   local port="$1" src="$2"
-  if printf '%s\n' "$status" | awk -v p="$port" -v s="$src" '$1 == p && $2 == "ALLOW" && $3 == s { found = 1 } END { exit !found }'; then
+  if printf '%s\n' "$status" | awk -v p="$port" -v s="$src" '$1 == p && $2 == "ALLOW" && ($3 == s || ($3 == "IN" && $4 == s)) { found = 1 } END { exit !found }'; then
     return 0
   fi
-  if [ "$mode" = plan ]; then
-    echo "would: allow $port from $src"
-  else
-    root_run ufw allow from "$src" to any port "${port%/*}" proto "${port#*/}" > /dev/null
-    echo "done: allow $port from $src"
-  fi
-  n=$((n + 1))
+  act "allow $port from $src" ufw allow from "$src" to any port "${port%/*}" proto "${port#*/}"
 }
 
+ensure 22/tcp "$admin"
 ensure 53/tcp "$lan"
 ensure 53/udp "$lan"
 ensure 123/udp "$lan"
-ensure 22/tcp "$admin"
+if ! grep -Fq 'deny (incoming)' <<< "$status"; then act "set ufw default deny incoming" ufw default deny incoming; fi
+if ! grep -Fxq 'Status: active' <<< "$status"; then act "enable ufw" ufw --force enable; fi
 echo "changes: $n"

@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# CORE-FR-08 (ST460): ufw is active and its default for incoming is deny. One "not ok:" line and exit 1 on failure; nothing and exit 0 otherwise.
+# CORE_SUDO (default sudo) runs ufw with -n. When sudo would ask for a password, it prints one note and passes.
+set -uo pipefail
+
+SUDO="${CORE_SUDO-sudo}"
+if [ -n "$SUDO" ] && ! $SUDO -n true > /dev/null 2>&1; then
+  echo "note: ufw not checked, needs sudo"
+  exit 0
+fi
+status="$(${SUDO:+"$SUDO" -n} ufw status verbose 2>&1 || true)"
+if ! printf '%s\n' "$status" | grep -Fxq 'Status: active'; then
+  echo "not ok: ufw is inactive"
+  exit 1
+fi
+if ! printf '%s\n' "$status" | grep -Fq 'deny (incoming)'; then
+  echo "not ok: ufw default is not deny incoming"
+  exit 1
+fi
