@@ -11,16 +11,20 @@ trap 'rm -rf "$T"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 has() { grep -Fxq -- "$2" "$1" || fail "$1 lacks line: $2"; }
 
-# (1) The folder: stack.toml fields, example.env with the five keys each under a comment, executable steps of at most 40 lines.
+# (1) The folder: stack.toml fields, example.env with each key under a comment (CORE_ROLE and CORE_PEER commented out for MVP 1), executable steps of at most 40 lines.
 for line in 'name = "core"' 'user = "core"' 'version = "0.1.0"' 'units = ["named.service", "unbound.service", "chrony.service"]' 'ports = [53, 123]' 'nas_paths = []' 'env = ["CORE_ROLE", "CORE_PEER", "CORE_ZONE_URL", "CORE_LAN", "CORE_ADMIN"]'; do
   has "$K/stack.toml" "$line"
 done
 grep -Eq '^meaning = ".+"' "$K/stack.toml" || fail "stack.toml lacks a meaning"
-for key in CORE_ROLE CORE_PEER CORE_ZONE_URL CORE_LAN CORE_ADMIN; do
-  grep -Eq "^$key=" "$K/example.env" || fail "example.env lacks $key"
+for key in CORE_ZONE_URL CORE_ZONE_FILE CORE_LAN CORE_ADMIN; do
+  grep -Eq "^$key=.+" "$K/example.env" || fail "example.env lacks a value for $key"
 done
-[ "$(grep -Ec '^[A-Z_]+=' "$K/example.env")" -eq 5 ] || fail "example.env does not hold exactly five keys"
-has "$K/example.env" 'CORE_ROLE=primary'
+for key in CORE_ROLE CORE_PEER; do
+  grep -Eq "^# $key=" "$K/example.env" || fail "example.env does not comment out $key"
+done
+[ "$(grep -Fc 'not needed for MVP 1' "$K/example.env")" -eq 2 ] || fail "CORE_ROLE and CORE_PEER lack the words 'not needed for MVP 1'"
+[ "$(grep -Ec '^[A-Z_]+=' "$K/example.env")" -eq 4 ] || fail "example.env does not hold exactly four active keys"
+has "$K/example.env" 'CORE_ZONE_FILE=db.core.andrusonline.com'
 awk '/^[A-Z_]+=/ && prev !~ /^#/ { print "no comment above: " $0; bad = 1 } { prev = $0 } END { exit bad + 0 }' "$K/example.env" || fail "a key in example.env has no comment above it"
 [ -x "$K/install" ] && [ -x "$K/check" ] || fail "install or check is not executable"
 [ "$(wc -l < "$K/install")" -le 40 ] || fail "install is over 40 lines"
