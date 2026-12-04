@@ -10,6 +10,7 @@ ok() { printf 'ok    %s\n' "$1"; }
 bad() { printf 'FAIL  %s\n' "$1"; fail=1; }
 t() { if eval "$2" > /dev/null 2>&1; then ok "$1"; else bad "$1"; fi; }
 Z=core.andrusonline.com
+CORE_CONF=${CORE_CONF:-/etc/chrony/conf.d/core.conf}
 
 command -v dig > /dev/null || { echo "FAIL  dig is missing: sudo apt-get install -y bind9-dnsutils"; echo "core: NOT OK"; exit 1; }
 
@@ -25,7 +26,7 @@ t "Unbound validates DNSSEC: a signed name sets ad" "dig +dnssec +time=5 @127.0.
 t "Unbound rejects a broken DNSSEC name (SERVFAIL)" "dig +time=5 @127.0.0.1 dnssec-failed.org A | grep -q SERVFAIL"
 t "chrony is synchronised (Leap status Normal)" "chronyc tracking | grep -q 'Leap status *: Normal'"
 t "chrony has a selected upstream source" "chronyc sources | grep -qE '^\^[*+]'"
-t "chrony allows the LAN" "grep -q '^allow ' /etc/chrony/conf.d/core.conf"
+t "chrony allows the LAN" "grep -q '^allow ' $CORE_CONF"
 t "chrony listens on 123/udp" "ss -lun | grep -q ':123 '"
 t "ufw allows 53 and 123 from the LAN" "sudo ufw status | grep -q '53.*ALLOW' && sudo ufw status | grep -q '123/udp.*ALLOW'"
 if [ "$fail" -eq 0 ]; then echo "core: ok"; else echo "core: NOT OK"; exit 1; fi
