@@ -17,6 +17,7 @@ mkdir -p "$T/bin"
 ZONE_FILE=db.core.andrusonline.com
 ZONE_COPY="$T/root/svr/core/data/zone/$ZONE_FILE"
 CONF="$T/root/etc/unbound/unbound.conf.d/core.conf"
+PKG="$T/root/etc/unbound/unbound.conf.d/root-auto-trust-anchor-file.conf" # ST457: Ubuntu's file sets the anchor; reset puts it back
 
 # unbound-checkconf: fails when $STUB_DIR/checkconf_fail exists; logs the file it was given (its last argument, as with -o options).
 cat > "$T/bin/unbound-checkconf" <<'STUB'
@@ -87,12 +88,12 @@ env_for() {
   printf 'CORE_LAN=%s\n' "$1" > "$CORE_ENV"
   if [ -n "${2:-}" ]; then printf 'CORE_ADDR=%s\n' "$2" >> "$CORE_ENV"; fi
 }
-reset() { rm -rf "$T/root"; rm -f "$T/checkconf_fail" "$T/ip_fail" "$T/restart_fail" "$T/start_fail" "$T/ss_held" "$T/ss_polls" "$T/enabled" "$T/active" "$T/failed"; : > "$T/calls"; mkdir -p "$(dirname "$ZONE_COPY")"; printf '%s\n' "$ZONE" > "$ZONE_COPY"; }
+reset() { rm -rf "$T/root"; rm -f "$T/checkconf_fail" "$T/ip_fail" "$T/restart_fail" "$T/start_fail" "$T/ss_held" "$T/ss_polls" "$T/enabled" "$T/active" "$T/failed"; : > "$T/calls"; mkdir -p "$(dirname "$ZONE_COPY")"; printf '%s\n' "$ZONE" > "$ZONE_COPY"; mkdir -p "$(dirname "$PKG")"; printf 'server:\n\tauto-trust-anchor-file: "/var/lib/unbound/root.key"\n' > "$PKG"; }
 count() { grep -c "^$1" "$T/calls" || true; }
 
 # (1) The step is small, shellcheck-clean and rejects a bad or missing argument.
 [ -x "$STEP" ] || fail "30-unbound is not executable"
-[ "$(wc -l < "$STEP")" -le 141 ] || fail "30-unbound is over 141 lines (ST454: 116 before, 25 lines allowed)"
+[ "$(wc -l < "$STEP")" -le 120 ] || fail "30-unbound is over 120 lines (CORE-NFR-01; ST457 trimmed it to fit)"
 shellcheck "$STEP" || fail "shellcheck on 30-unbound"
 if step bogus > /dev/null 2>&1; then fail "accepted a bogus argument"; fi
 if step > /dev/null 2>&1; then fail "accepted no argument"; fi
@@ -119,7 +120,7 @@ grep -Fxq '	port: 53' "$CONF" || fail "port is not 53"
 grep -Fxq '	access-control: 10.10.0.0/16 allow' "$CONF" || fail "CORE_LAN is not allowed"
 grep -Fxq '	access-control: 127.0.0.0/8 allow' "$CONF" || fail "loopback is not allowed"
 grep -Fxq '	access-control: 0.0.0.0/0 refuse' "$CONF" || fail "the rest is not refused"
-grep -Fxq '	auto-trust-anchor-file: "/var/lib/unbound/root.key"' "$CONF" || fail "DNSSEC trust anchor is missing"
+grep -q 'auto-trust-anchor-file' "$CONF" && fail "core.conf sets the anchor the package's file already sets (ST457)"
 grep -Fxq '	private-domain: "core.andrusonline.com"' "$CONF" || fail "private-domain is not the zone"
 grep -Fxq '	name: "core.andrusonline.com"' "$CONF" || fail "stub-zone does not name the zone"
 grep -Fxq '	stub-addr: 127.0.0.1@5353' "$CONF" || fail "stub-zone does not point at BIND on 5353"
@@ -270,5 +271,20 @@ touch "$T/start_fail"
 if step apply > "$T/out" 2> "$T/err"; then fail "apply passed when unbound would not start on a right file"; fi
 grep -Fq 'unbound: journal: unbound stub line' "$T/err" || fail "the journal tail was not printed for a failed start"
 grep -Fq 'error: 30-unbound failed: unbound did not start' "$T/err" || fail "the failed start was not named"
+
+# (15) ST457: with Ubuntu's file present (the reset default) core.conf sets no anchor. With that file renamed .disabled (the owner's stopgap on vpnx02)
+# nothing sets one, so core.conf must; a rerun then ends changes: 0. A trust-anchor-file in any other unbound .conf file counts as an anchor too.
+reset
+env_for 10.10.0.0/16 10.10.0.2
+step apply > /dev/null
+grep -q 'auto-trust-anchor-file' "$CONF" && fail "the package file is present but core.conf sets the anchor"
+mv "$PKG" "$PKG.disabled"
+[ "$(step plan | tail -n 1)" = "changes: 3" ] || fail "renaming the package file did not plan a rewrite of core.conf"
+[ "$(step apply | tail -n 1)" = "changes: 3" ] || fail "renaming the package file did not rewrite core.conf"
+grep -Fxq '	auto-trust-anchor-file: "/var/lib/unbound/root.key"' "$CONF" || fail "with the package file disabled, core.conf sets no anchor"
+[ "$(step apply | tail -n 1)" = "changes: 0" ] || fail "a rerun with the package file disabled did not end changes: 0"
+printf 'server:\n\ttrust-anchor-file: "/var/lib/unbound/other.key"\n' > "$T/root/etc/unbound/unbound.conf.d/other.conf"
+[ "$(step apply | tail -n 1)" = "changes: 3" ] || fail "a trust-anchor-file in another file did not rewrite core.conf"
+grep -q 'auto-trust-anchor-file' "$CONF" && fail "core.conf sets the anchor while another file sets trust-anchor-file"
 
 echo "ok: core-unbound.test"
