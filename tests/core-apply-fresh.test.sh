@@ -37,7 +37,8 @@ stub "$T/bin/stat" 'case "$*" in "-c %U "*) cat "$STUB_DIR/zone-owner" 2> /dev/n
 stub "$T/bin/usermod" '[ "$1 $2" = "-aG core" ] && printf %s "$3" > "$STUB_DIR/core-members"'
 stub "$T/bin/dpkg-query" 'grep -qx "${!#}" "$STUB_DIR/installed" 2> /dev/null && echo "install ok installed" || exit 1'
 stub "$T/bin/apt-get" '[ "$1" = install ] || exit 0; for a in "${@:2}"; do case "$a" in -*) ;; *) echo "$a" >> "$STUB_DIR/installed" ;; esac; done; cp "$STUB_DIR"/tools/* "$STUB_DIR/bin/"'
-stub "$T/bin/ufw" 'if [ "$1" = status ]; then echo "Status: active"; cat "$STUB_DIR/ufw.rules" 2> /dev/null || true; else echo "$7/$9 ALLOW $3" >> "$STUB_DIR/ufw.rules"; fi'
+# ST460: ufw keeps its state: inactive with default allow on a fresh machine, until enable and default deny run.
+stub "$T/bin/ufw" 'case "$1 $2" in "status verbose") echo "Status: $(cat "$STUB_DIR/ufw.state" 2> /dev/null || echo inactive)"; echo "Default: $(cat "$STUB_DIR/ufw.policy" 2> /dev/null || echo allow) (incoming), allow (outgoing)"; cat "$STUB_DIR/ufw.rules" 2> /dev/null || true ;; "--force enable") echo active > "$STUB_DIR/ufw.state" ;; "default deny") echo deny > "$STUB_DIR/ufw.policy" ;; *) echo "$7/$9 ALLOW $3" >> "$STUB_DIR/ufw.rules" ;; esac'
 stub "$T/bin/systemctl" '[ "$*" = "enable --now core-zone-sync.timer" ] && { mkdir -p "$CORE_ROOT/etc/systemd/system/timers.target.wants"; ln -sfn ../core-zone-sync.timer "$CORE_ROOT/etc/systemd/system/timers.target.wants/core-zone-sync.timer"; }; exit 0'
 for t in named-checkconf named-checkzone unbound-checkconf; do stub "$T/tools/$t" 'exit 0'; done
 # ST450: AppArmor is on this host: the named profile exists; apparmor_parser is a stub, so no real profile loads.

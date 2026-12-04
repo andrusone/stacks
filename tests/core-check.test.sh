@@ -52,12 +52,8 @@ echo "named-checkzone $*" >> "$STUB_DIR/calls"
 if grep -q broken "$2"; then echo "zone $1: broken record in $2" >&2; exit 1; fi
 echo "zone $1/IN: loaded serial 1 OK"
 STUB
-# ufw: prints $STUB_DIR/ufw_status, which is what ufw status verbose would print.
-cat > "$T/bin/ufw" <<'STUB'
-#!/usr/bin/env bash
-echo "ufw $*" >> "$STUB_DIR/calls"
-cat "$STUB_DIR/ufw_status"
-STUB
+# ufw prints $STUB_DIR/ufw_status, as ufw status verbose would.
+printf '%s\n' '#!/usr/bin/env bash' 'cat "$STUB_DIR/ufw_status"' > "$T/bin/ufw"
 chmod +x "$T/bin/dpkg-query" "$T/bin/systemctl" "$T/bin/dig" "$T/bin/named-checkzone" "$T/bin/ufw"
 export PATH="$T/bin:$PATH"
 
@@ -179,21 +175,13 @@ export CORE_SUDO=""
 chmod u+rwx "$T/root/svr/core/data"
 [ "$rc" -eq 0 ] && [ -z "$out" ] || fail "closed core folder, zone read through root: rc $rc, output '$out'"
 
-# (11) 50-firewall (ST460): inactive ufw and a default of allow are each one line and exit 1; a sudo that asks for a password is one note and passes.
-healthy
-printf '%s\n' 'Status: inactive' > "$T/ufw_status"
-run 50-firewall
+# (11) 50-firewall (ST460): inactive ufw, or a default of allow, is one line and exit 1; a sudo that asks for a password is one note and passes.
+healthy; printf '%s\n' 'Status: inactive' > "$T/ufw_status"; run 50-firewall
 expect_fail "ufw inactive" "not ok: ufw is inactive"
-healthy
-printf '%s\n' 'Status: active' 'Default: allow (incoming), allow (outgoing), disabled (routed)' > "$T/ufw_status"
-run 50-firewall
+healthy; printf '%s\n' 'Status: active' 'Default: allow (incoming), allow (outgoing)' > "$T/ufw_status"; run 50-firewall
 expect_fail "default allow" "not ok: ufw default is not deny incoming"
-printf '%s\n' '#!/usr/bin/env bash' 'echo "sudo: a password is required" >&2; exit 1' > "$T/bin/needpw"
-chmod +x "$T/bin/needpw"
-healthy
-export CORE_SUDO="$T/bin/needpw"
-run 50-firewall
-export CORE_SUDO=""
+printf '%s\n' '#!/usr/bin/env bash' 'echo "sudo: a password is required" >&2; exit 1' > "$T/bin/needpw"; chmod +x "$T/bin/needpw"
+healthy; CORE_SUDO="$T/bin/needpw" run 50-firewall
 [ "$rc" -eq 0 ] && [ "$out" = "note: ufw not checked, needs sudo" ] || fail "sudo asks for a password: rc $rc, output '$out'"
 
 echo "ok: core-check.test"

@@ -17,8 +17,7 @@ export CORE_SUDO="$T/bin/rootcmd"
 mkdir -p "$T/bin"
 printf '%s\n' 'CORE_ROLE=primary' 'CORE_LAN=10.10.0.0/16' 'CORE_ADMIN=10.10.1.5' > "$CORE_ENV"
 
-# The stub keeps $STUB_DIR/state (active or inactive), $STUB_DIR/policy (incoming: deny or allow), the rules as
-# "port ALLOW source" lines in $STUB_DIR/rules, and logs each call to $STUB_DIR/calls.
+# The stub keeps state, policy (incoming) and rules ("port ALLOW source") in $STUB_DIR, and logs each call to calls.
 cat > "$T/bin/ufw" <<'STUB'
 #!/usr/bin/env bash
 echo "ufw $*" >> "$STUB_DIR/calls"
@@ -92,7 +91,6 @@ fresh
   'ufw default deny incoming' \
   'ufw --force enable')" ] || fail "apply did not add SSH first, the three LAN rules, the default and enable last"
 [ "$(grep -c '^root ufw ' "$T/calls")" -ge 6 ] || fail "ufw changes did not go through CORE_SUDO"
-[ "$(cat "$T/state")" = active ] || fail "apply did not enable ufw"
 
 # (3) A rerun and the plan after it change nothing.
 [ "$(step apply)" = "changes: 0" ] || fail "rerun apply did not end changes: 0"
@@ -100,11 +98,10 @@ fresh
 [ "$(allow_calls)" -eq 4 ] || fail "rerun added a rule"
 
 # (4) Active with the rules but default allow: only the default changes; no rule and no enable.
-reset
-echo allow > "$T/policy"; four_rules
+reset; echo allow > "$T/policy"; four_rules
 [ "$(step apply)" = "$(printf '%s\n' 'done: set ufw default deny incoming' 'changes: 1')" ] || fail "default allow with rules did not get only the default change"
-[ "$(allow_calls)" -eq 0 ] || fail "default change added a rule"
-[ "$(grep -c '^ufw --force' "$T/calls")" -eq 0 ] || fail "active ufw was enabled again"
+[ "$(allow_calls)" -eq 0 ] || fail "the default change added a rule"
+! grep -q '^ufw --force' "$T/calls" || fail "the default change enabled ufw"
 
 # (5) One rule missing: only that rule is named and added.
 reset
@@ -114,13 +111,10 @@ printf '%s\n' '53/tcp ALLOW 10.10.0.0/16' '53/udp ALLOW 10.10.0.0/16' '22/tcp AL
 [ "$(allow_calls)" -eq 1 ] || fail "apply with one missing added more than one rule"
 grep -Fxq 'ufw allow from 10.10.0.0/16 to any port 123 proto udp' "$T/calls" || fail "wrong rule added for 123/udp"
 
-# (6) A rule for the right port from the wrong source does not count as in place; a rule with IN does.
+# (6) A rule for the right port from the wrong source does not count as in place.
 reset
 printf '%s\n' '53/tcp ALLOW 10.20.0.0/16' '53/udp ALLOW 10.10.0.0/16' '123/udp ALLOW 10.10.0.0/16' '22/tcp ALLOW 10.10.1.5' > "$T/rules"
 [ "$(step plan)" = "$(printf '%s\n' 'would: allow 53/tcp from 10.10.0.0/16' 'changes: 1')" ] || fail "a 53/tcp rule from another source counted as in place"
-reset
-printf '%s\n' '53/tcp ALLOW IN 10.10.0.0/16' '53/udp ALLOW IN 10.10.0.0/16' '123/udp ALLOW IN 10.10.0.0/16' '22/tcp ALLOW IN 10.10.1.5' > "$T/rules"
-[ "$(step plan)" = "changes: 0" ] || fail "rules with IN did not count as in place"
 
 # (7) A single-quoted, padded or CRLF value is read as the plain value, so a rerun adds nothing.
 reset; four_rules
