@@ -1,11 +1,7 @@
 #!/usr/bin/env bash
 # CORE-FR-04 (ST399): Unbound answers the LAN on the node address and forwards the core zone to BIND on 127.0.0.1:5353.
-# When the config file is already right, it enables or starts unbound if off (ST454, as 40-chrony does for chrony: ST452).
-# Usage: 30-unbound plan|apply. Prints one would: or done: line per change and ends "changes: n".
-# Reads CORE_LAN, CORE_ADDR (optional) and CORE_ZONE_FILE (default db.core.andrusonline.com) from CORE_ENV (default /etc/stacks/core.env), never sourced.
-# The node address is CORE_ADDR, else the source address of the route to 1.1.1.1. CORE_ROOT (default empty) is the prefix of /etc/unbound and /svr/core/data.
-# The config is checked with unbound-checkconf before it is written, so a bad config is never left on disk.
-# Root commands go through CORE_SUDO (default sudo, empty means none).
+# Usage: 30-unbound plan|apply; one would: or done: line per change, then "changes: n". Reads CORE_LAN, CORE_ADDR (optional), CORE_ZONE_FILE from CORE_ENV (default /etc/stacks/core.env), never sourced.
+# Node address: CORE_ADDR, else the source of the route to 1.1.1.1. CORE_ROOT prefixes /etc/unbound and /svr/core/data; root commands go through CORE_SUDO. The config is checked before it is written.
 set -euo pipefail
 
 case "${1:-}" in
@@ -19,24 +15,16 @@ sudo_n=; [ "$mode" = plan ] && [ "$SUDO" = sudo ] && sudo_n=-n  # ST421: plan as
 root_run() { if [ -n "$sudo_n" ]; then "$SUDO" -n "$@"; else ${SUDO:+"$SUDO"} "$@"; fi; }
 
 [ -r "$ENV_FILE" ] || { echo "error: $ENV_FILE is missing; the installer blocks until it exists" >&2; exit 1; }
-env_value() {
-  local line
-  line="$(grep -E "^$1=" "$ENV_FILE" | tail -n 1 || true)"
-  line="${line#"$1="}"
-  printf '%s\n' "${line//\"/}"
-}
+env_value() { local line; line="$(grep -E "^$1=" "$ENV_FILE" | tail -n 1 || true)"; line="${line#"$1="}"; printf '%s\n' "${line//\"/}"; }
 lan="$(env_value CORE_LAN)"
 addr="$(env_value CORE_ADDR)"
-file="$(env_value CORE_ZONE_FILE)"
-file="${file:-db.core.andrusonline.com}"
+file="$(env_value CORE_ZONE_FILE)"; file="${file:-db.core.andrusonline.com}"
 
 octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
 cidr="^($octet\\.){3}$octet/([0-9]|[12][0-9]|3[0-2])\$"
 ipv4="^($octet\\.){3}$octet\$"
 [[ "$lan" =~ $cidr ]] || { echo "error: CORE_LAN must be an IPv4 CIDR such as 10.10.0.0/16, in $ENV_FILE" >&2; exit 1; }
-if [ -z "$addr" ]; then
-  addr="$(ip -4 route get 1.1.1.1 2> /dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit } }' || true)"
-fi
+[ -n "$addr" ] || addr="$(ip -4 route get 1.1.1.1 2> /dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit } }' || true)"
 [[ "$addr" =~ $ipv4 ]] || { echo "error: no node address: set CORE_ADDR in $ENV_FILE" >&2; exit 1; }
 
 root="${CORE_ROOT:-}"
@@ -52,6 +40,10 @@ origin="$(root_run awk '$1 == "$ORIGIN" { print $2; exit }' "$root$zone_path")"
 [ -n "$origin" ] || { echo "error: $zone_path has no \$ORIGIN line" >&2; exit 1; }
 zone="${origin%.}"
 
+# ST457: the package's file (root-auto-trust-anchor-file.conf) sets the root anchor and unbound refuses a second one, so core.conf sets it only when no other file does.
+anchor=""
+others="$(root_run grep -rlE --include='*.conf' --exclude=core.conf '^[[:space:]]*(auto-)?trust-anchor-file:' "$root/etc/unbound" 2> /dev/null || true)"
+[ -n "$others" ] || anchor='	auto-trust-anchor-file: "/var/lib/unbound/root.key"'
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 cat > "$tmp/core.conf" <<EOF
@@ -64,7 +56,7 @@ server:
 	access-control: $lan allow
 	access-control: 127.0.0.0/8 allow
 	access-control: 0.0.0.0/0 refuse
-	auto-trust-anchor-file: "/var/lib/unbound/root.key"
+$anchor
 	private-domain: "$zone"
 
 stub-zone:
@@ -92,12 +84,10 @@ if ! cmp -s "$tmp/core.conf" "$dst" 2> /dev/null; then
     echo "would: write /etc/unbound/unbound.conf.d/core.conf"
     echo "would: restart unbound"
   else
-    # ST442: the unbound package starts a default instance at install (no interface: means localhost, 127.0.0.1 and ::1 port 53),
-    # so stop it before the new config is written and start the one that reads it.
+    # ST442: the package starts a default unbound at install (no interface: means 127.0.0.1, ::1 port 53), so stop it before the config is written.
     root_run systemctl stop unbound
     echo "done: stop unbound"
-    # ST448: the restart needs 127.0.0.1, ::1 and the node address free of everything but systemd-resolved. Poll 10 times, CORE_WAIT apart;
-    # when still held, name the holder and stop before the config is written, so a rerun tries again instead of seeing changes: 0.
+    # ST448: poll 10 times, CORE_WAIT apart, for 127.0.0.1, ::1 and the node address to be free; when still held, name the holder and stop before the config is written, so a rerun tries again.
     root_run systemctl reset-failed unbound
     listeners53() { root_run ss -H -lnptu 'sport = :53' | awk -v a="$addr" '$5 == "127.0.0.1:53" || $5 == "[::1]:53" || $5 == a ":53"'; }
     held=""
