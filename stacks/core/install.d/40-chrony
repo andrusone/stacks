@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# CORE-FR-05 (ST400): writes /etc/chrony/conf.d/core.conf (allow CORE_LAN, one upstream pool) and enables and restarts chrony when the file changed.
+# CORE-FR-05 (ST400): writes /etc/chrony/conf.d/core.conf (allow CORE_LAN, one upstream pool) and enables and restarts chrony when the file changed;
+# when the file is already right, it enables or starts chrony if it is off (ST452).
 # Usage: 40-chrony plan|apply. Prints one line per change and ends "changes: n". CORE_LAN is read from CORE_ENV
 # (default /etc/stacks/core.env) and refused with one line when it is not an IPv4 CIDR. Root commands go through CORE_SUDO
 # (default sudo, empty means none). CORE_ROOT (default empty) is the folder the path sits under, so tests use a temp folder.
@@ -43,5 +44,15 @@ if ! root_run test -f "$path" || ! expected | root_run cmp -s - "$path"; then
     echo "done: write $path, restart chrony"
   fi
   n=1
+else
+  # ST452: a file that is already right does not mean chrony runs (an earlier run or a hand edit may leave it off); each fix is one change.
+  if ! root_run systemctl is-enabled --quiet chrony; then
+    if [ "$mode" = plan ]; then echo "would: enable chrony"; else root_run systemctl enable chrony > /dev/null; echo "done: enable chrony"; fi
+    n=$((n + 1))
+  fi
+  if ! root_run systemctl is-active --quiet chrony; then
+    if [ "$mode" = plan ]; then echo "would: start chrony"; else root_run systemctl start chrony; echo "done: start chrony"; fi
+    n=$((n + 1))
+  fi
 fi
 echo "changes: $n"
