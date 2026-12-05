@@ -12,12 +12,14 @@ CONFIG="${REACH_CONFIG:-$HERE/../config.yaml}"
 # Each url: value, with its quotes and trailing blanks removed.
 urls() { grep -oE "url: *'?[^',}]+" "$CONFIG" | sed -E "s/^url: *'?//; s/ +$//"; }
 
-# probe HOST PORT: ok, refused or timeout, from this VM.
+# probe HOST PORT: ok, refused or timeout, from this VM. A closed port answers at once (netcat exits 1 with no
+# text); a dropped one waits out the -w3 limit. So under a second means refused.
 probe() {
-  local err; err="$(mktemp)"
-  if timeout 5 nc -z -w 3 "$1" "$2" < /dev/null 2> "$err"; then rm -f "$err"; echo ok; return; fi
-  if grep -qi refused "$err"; then echo refused; else echo timeout; fi
-  rm -f "$err"
+  local start end
+  start="$(date +%s%N)"
+  if timeout 5 nc -z -w 3 "$1" "$2" < /dev/null > /dev/null 2>&1; then echo ok; return; fi
+  end="$(date +%s%N)"
+  if [ $(( (end - start) / 1000000 )) -lt 1000 ]; then echo refused; else echo timeout; fi
 }
 
 total=0; reachable=0
@@ -39,8 +41,10 @@ while read -r u; do
   esac
 done < <(urls)
 
-# The VM's own address and subnet: the first global IPv4 address, with its network address.
-cidr="$(ip -4 -o addr show scope global 2> /dev/null | awk '{print $4; exit}')"
+# The VM's own address and subnet: the source address of the default route, with its network address.
+src="$(ip -4 route get 1.1.1.1 2> /dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit }}')"
+cidr=""
+[ -n "$src" ] && cidr="$(ip -4 -o addr show scope global 2> /dev/null | awk -v s="$src" '$4 ~ ("^" s "/") { print $4; exit }')"
 where="unknown"
 if [ -n "$cidr" ]; then
   IFS=./ read -r a b c d p <<< "$cidr"

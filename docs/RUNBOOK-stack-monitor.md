@@ -40,7 +40,14 @@ When something is wrong, `--check` prints `monitor: not ok` with the failing che
 
 The monitor must sit on a network that reaches VLANs 8, 20 and 70: the management addresses (`10.10.8.x`), the servers (`10.10.20.x`) and the iSCSI target (`10.10.70.20`) that its suites watch. A test VM on VLAN 30 reaches only some of them, so the suites on the others stay red from there. That is expected and is not an outage.
 
-`bash stacks/monitor/tools/reach.sh` lists which targets this VM cannot reach: `reach  <address>:<port>  unreachable from here (timeout)` or `refused`, then `n of m targets reachable from this VM (<its address>, subnet <its network>)`. It is a note, never a fault, and it is not part of `--check` yet (a run probes every target, which takes minutes). A `timeout` on a `mp*` suite means the probe was dropped on the way, not refused. To check one target by hand from the monitor's VM:
+`bash stacks/monitor/tools/reach.sh` lists which targets this VM cannot reach: `reach  <address>:<port>  unreachable from here (timeout)` or `refused`, then `n of m targets reachable from this VM (<its address>, subnet <its network>)`. It is a note, never a fault, and it is not part of `--check` yet (a run probes every target, which takes minutes).
+
+From a VLAN 30 test VM, the targets expected red are the Proxmox suite (`mpcx01`), the TrueNAS suite (`mpsx01`), and the Omada switch, controller and AP entries (`mpno02` to `mpno04`, at `10.10.8.2` to `10.10.8.4`). The gateway (`mpno01`, `10.10.8.1`) answers from there.
+
+- `refused` means the host answered and the port is closed: the route is open.
+- `timeout` means no answer at all: the packets were dropped on the way. A `timeout` on a `mp*` suite is a dropped route, not a closed service.
+
+To check one target by hand from the monitor's VM:
 
 ```bash
 ping -c2 10.10.8.2                 # the Omada switch: a reply means the route is open

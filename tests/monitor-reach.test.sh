@@ -19,8 +19,9 @@ cat > "$T/bin/nc" <<'STUB'
 #!/usr/bin/env bash
 echo "nc $*" >> "$STUB_DIR/calls"
 target="${@: -2:1}:${@: -1}"
-if grep -Fxq "$target" "$STUB_DIR/refuse" 2> /dev/null; then echo "nc: connect to ${target%%:*} port ${target##*:} (tcp) failed: Connection refused" >&2; exit 1; fi
-if grep -Fxq "$target" "$STUB_DIR/drop" 2> /dev/null; then exit 1; fi
+# Like the real netcat-openbsd: a refusal exits 1 at once with no text; a drop waits out the timeout first.
+if grep -Fxq "$target" "$STUB_DIR/refuse" 2> /dev/null; then exit 1; fi
+if grep -Fxq "$target" "$STUB_DIR/drop" 2> /dev/null; then sleep 1.5; exit 1; fi
 exit 0
 STUB
 cat > "$T/bin/ping" <<'STUB'
@@ -30,8 +31,11 @@ host="${@: -1}"
 if grep -Fxq "$host" "$STUB_DIR/drop" 2> /dev/null; then exit 1; fi
 exit 0
 STUB
+# A decoy interface comes first in the address list; the default route's source (10.10.30.104) must win.
 cat > "$T/bin/ip" <<'STUB'
 #!/usr/bin/env bash
+if [ "$1 $2" = "-4 route" ]; then echo "1.1.1.1 via 10.10.30.1 dev eth0 src 10.10.30.104 uid 0"; exit 0; fi
+echo "3: wlan0    inet 192.168.1.50/24 brd 192.168.1.255 scope global wlan0"
 echo "2: eth0    inet 10.10.30.104/24 brd 10.10.30.255 scope global eth0"
 STUB
 chmod +x "$T/bin/nc" "$T/bin/ping" "$T/bin/ip"
