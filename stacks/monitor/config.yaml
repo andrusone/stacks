@@ -123,3 +123,10 @@ suites:
         always-run: true
         conditions: *arr
       # Check Mullvad egress from qBittorrent's network context.
+
+# ST475 (OC21 item 5): chrony on each core node. These are external endpoints, not suites: the node's core-chrony-push timer pushes every minute,
+# and an endpoint with no push for 5 minutes is red. Gatus expands ${VAR} from the monitor's environment and refuses an empty token, so gatus.service
+# must have both variables before this file is copied to the VM.
+external-endpoints:
+  - {name: vpnx01 chrony sync, group: Core services, token: '${MON_CHRONY_TOKEN_VPNX01}', heartbeat: {interval: 5m}}
+  - {name: vpnx02 chrony sync, group: Core services, token: '${MON_CHRONY_TOKEN_VPNX02}', heartbeat: {interval: 5m}}

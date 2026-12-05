@@ -17,8 +17,8 @@ printf '%s\n' '#!/usr/bin/env bash' 'echo "chown $*" >> "$STUB_LOG"' > "$S/chown
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-# (1) The copy is the owner's file as of 2026-12-04 (ST474 version 3; the prototype is PRO001's file, see SPEC-monitor.md).
-want_hash='c5300a086d38318cfc123765b61571af0ef3a53973c98dfcef339e324d1621a9'
+# (1) The copy is the owner's file as of 2026-12-04 (ST474 version 3, then ST475's two chrony external endpoints; the prototype is PRO001's file, see SPEC-monitor.md).
+want_hash='36e3773be431f01371f986fc6713bb90b1f58192894989a28b4510af7cf6cda2'
 [ "$(sha256sum "$M/config.yaml" | cut -d' ' -f1)" = "$want_hash" ] || fail "config.yaml hash differs from the owner's file"
 
 # (1a) ST474: no Forgejo suite; one Omada network suite holding every old Omada address; the Gatus probe is loopback;
@@ -42,7 +42,19 @@ suites="$(grep -c '^  - name: ' "$CFG")"
 for a in $(grep -oE '(: |, )[*][a-z]+' "$CFG" | sed -E 's/^(: |, )[*]//' | sort -u); do
   grep -Fq "&$a " "$CFG" || fail "alias *$a is used but not defined"
 done
-echo "ok config structure: no Forgejo, one Omada network suite, loopback Gatus, unique names, aliases defined"
+# (1b) ST475: chrony is two external endpoints (not suites), one per core node, group Core services, pushed by core-chrony-push with a
+# 5-minute heartbeat, and each token is an environment reference (never a literal in git).
+[ "$(grep -c '^external-endpoints:$' "$CFG")" = 1 ] || fail "want exactly one external-endpoints section"
+ext="$(awk '/^external-endpoints:/{on = 1; next} /^[^ #]/{on = 0} on' "$CFG")"
+[ "$(printf '%s\n' "$ext" | grep -c 'group: Core services')" = 2 ] || fail "want two Core services external endpoints"
+for pair in vpnx01:VPNX01 vpnx02:VPNX02; do
+  n="${pair%%:*}"; v="${pair##*:}"
+  want="  - {name: $n chrony sync, group: Core services, token: '\${MON_CHRONY_TOKEN_$v}', heartbeat: {interval: 5m}}"
+  printf '%s\n' "$ext" | grep -Fxq "$want" || fail "no $n chrony sync external endpoint with its token variable and a 5m heartbeat"
+done
+[ "$(printf '%s\n' "$ext" | grep -c '^  - {')" = 2 ] || fail "external-endpoints holds more than the two chrony endpoints"
+
+echo "ok config structure: no Forgejo, one Omada network suite, loopback Gatus, unique names, aliases defined, chrony external endpoints"
 
 # (2) plan on an empty folder: two files would be written, nothing is.
 out="$(bash "$STEP" plan)"

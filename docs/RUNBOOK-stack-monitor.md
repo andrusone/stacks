@@ -25,7 +25,7 @@ cd ~/src/stacks
 
 The first run creates the `monitor` user and the `/svr/monitor` folders, builds Gatus v5.38.0 from its pinned source tarball (the install stops if the tarball's SHA-256 differs), writes `gatus.service`, copies the checks file, starts the unit and allows port 8080 from `10.10.0.0/16`.
 
-**Nothing goes in `/etc/stacks/monitor.env`.** The stack has `env = []` in `stacks/monitor/stack.toml`, and `stacks/monitor/example.env` holds no keys, so no env file is read or required. Do not create one.
+**Nothing goes in `/etc/stacks/monitor.env`.** The stack has `env = []` in `stacks/monitor/stack.toml`, so the installer reads no env file and you create none. The install step does create the chrony heartbeat token file the unit loads (`EnvironmentFile=`, mode 600, placeholder values until the core nodes' tokens are put there); Gatus starts without real tokens and the two chrony endpoints stay red until they are.
 
 ## 3. Check
 
