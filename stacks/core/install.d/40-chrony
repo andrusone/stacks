@@ -60,4 +60,29 @@ else
     n=$((n + 1))
   fi
 fi
+
+# ST485: the ST475 push timer, its service and its token file are retired (ST483 removed the push). Each one present is one change;
+# absent, nothing is printed and nothing counts. The unit files are under CORE_ROOT like the path above.
+push_timer="$root/etc/systemd/system/core-chrony-push.timer"
+push_service="$root/etc/systemd/system/core-chrony-push.service"
+push_token="$root/etc/stacks/core-push.token"
+removed=0
+if root_run test -e "$push_timer"; then
+  if [ "$mode" = plan ]; then echo "would: disable and remove core-chrony-push.timer"; else
+    root_run systemctl disable --now core-chrony-push.timer > /dev/null 2>&1 || true
+    root_run rm -f "$push_timer"; echo "done: disable and remove core-chrony-push.timer"; fi
+  n=$((n + 1)); removed=1
+fi
+if root_run test -e "$push_service"; then
+  if [ "$mode" = plan ]; then echo "would: remove core-chrony-push.service"; else
+    root_run systemctl stop core-chrony-push.service > /dev/null 2>&1 || true
+    root_run rm -f "$push_service"; echo "done: remove core-chrony-push.service"; fi
+  n=$((n + 1)); removed=1
+fi
+if root_run test -e "$push_token"; then
+  if [ "$mode" = plan ]; then echo "would: remove the push token file"; else
+    root_run rm -f "$push_token"; echo "done: remove the push token file"; fi
+  n=$((n + 1))
+fi
+if [ "$mode" = apply ] && [ "$removed" -eq 1 ]; then root_run systemctl daemon-reload; fi
 echo "changes: $n"
