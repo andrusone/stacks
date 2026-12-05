@@ -1,4 +1,5 @@
-# Owner's Gatus configuration, version 5 (2026-12-05, ST495): suites renamed (Omada Network, TrueNAS, Proxmox, Plex, Media Automation);
+# Owner's Gatus configuration, version 6 (2026-12-05, ST496): every endpoint of Omada Network has a 2s client timeout (21 endpoints, 42s worst case, under the 1m interval).
+# Version 5 (2026-12-05, ST495): suites renamed (Omada Network, TrueNAS, Proxmox, Plex, Media Automation);
 # the Gatus suite and the iSCSI endpoint removed; the access point probed at 10.10.8.10. Version 4 (ST483): the two core DNS suites are one suite, Network Core Services, with each
 # node's NTP port. Version 3 (ST474): Forgejo suites removed; the four Omada suites are one suite, Omada network, with each name
 # prefixed by its device; the Gatus suite probes its own loopback address.
@@ -10,34 +11,34 @@ suites:
     group: Physical appliances
     interval: 1m
     endpoints:
-      - {name: mpno01 Gateway reachability, url: 'icmp://10.10.8.1', conditions: &up ['[CONNECTED] == true']}
-      - {name: mpno01 Gateway management page, url: 'http://10.10.8.1:80/', always-run: true, client: &direct {ignore-redirect: true}, conditions: &web ['[STATUS] >= 200', '[STATUS] < 400']}
-      - {name: mpno01 Gateway DNS listener, url: 'tcp://10.10.8.1:53', always-run: true, conditions: *up}
-      - {name: mpno01 Gateway secure management listener, url: 'tcp://10.10.8.1:443', always-run: true, conditions: *up}
-      - {name: mpno02 Switch reachability, url: 'icmp://10.10.8.2', conditions: *up}
-      - {name: mpno02 Switch management page, url: 'http://10.10.8.2:80/', always-run: true, client: *direct, conditions: *web}
-      - {name: mpno02 Switch secure management listener, url: 'tcp://10.10.8.2:443', always-run: true, conditions: *up}
-      - {name: mpno03 Controller reachability, url: 'icmp://10.10.8.3', conditions: *up}
-      - {name: mpno03 Controller management page, url: 'http://10.10.8.3:80/', always-run: true, client: *direct, conditions: *web}
-      - {name: mpno03 Controller secure management listener, url: 'tcp://10.10.8.3:443', always-run: true, conditions: *up}
-      - {name: mpno03 Omada application web listener, url: 'tcp://10.10.8.3:8043', always-run: true, conditions: *up}
-      - {name: mpno03 Omada application web response, url: 'http://10.10.8.3:8088/', always-run: true, client: *direct, conditions: *web}
-      - {name: mpno03 Guest portal listener, url: 'tcp://10.10.8.3:8843', always-run: true, conditions: *up}
-      - {name: mpno03 Legacy device management, url: 'tcp://10.10.8.3:29811', always-run: true, conditions: *up}
-      - {name: mpno03 Legacy device adoption, url: 'tcp://10.10.8.3:29812', always-run: true, conditions: *up}
-      - {name: mpno03 Legacy firmware upgrade, url: 'tcp://10.10.8.3:29813', always-run: true, conditions: *up}
-      - {name: mpno03 Device management channel, url: 'tcp://10.10.8.3:29814', always-run: true, conditions: *up}
-      - {name: mpno03 Device data transfer, url: 'tcp://10.10.8.3:29815', always-run: true, conditions: *up}
-      - {name: mpno03 Device remote terminal, url: 'tcp://10.10.8.3:29816', always-run: true, conditions: *up}
-      - {name: mpno03 Device monitoring channel, url: 'tcp://10.10.8.3:29817', always-run: true, conditions: *up}
-      - {name: mpno04 AP management reachability, url: 'icmp://10.10.8.10', conditions: *up}
+      - {name: mpno01 Gateway reachability, url: 'icmp://10.10.8.1', client: {timeout: 2s}, conditions: &up ['[CONNECTED] == true']}
+      - {name: mpno01 Gateway management page, url: 'http://10.10.8.1:80/', always-run: true, client: {ignore-redirect: true, timeout: 2s}, conditions: &web ['[STATUS] >= 200', '[STATUS] < 400']}
+      - {name: mpno01 Gateway DNS listener, url: 'tcp://10.10.8.1:53', always-run: true, client: {timeout: 2s}, conditions: *up}
+      - {name: mpno01 Gateway secure management listener, url: 'tcp://10.10.8.1:443', always-run: true, client: {timeout: 2s}, conditions: *up}
+      - {name: mpno02 Switch reachability, url: 'icmp://10.10.8.2', client: {timeout: 2s}, conditions: *up}
+      - {name: mpno02 Switch management page, url: 'http://10.10.8.2:80/', always-run: true, client: {ignore-redirect: true, timeout: 2s}, conditions: *web}
+      - {name: mpno02 Switch secure management listener, url: 'tcp://10.10.8.2:443', always-run: true, client: {timeout: 2s}, conditions: *up}
+      - {name: mpno03 Controller reachability, url: 'icmp://10.10.8.3', client: {timeout: 2s}, conditions: *up}
+      - {name: mpno03 Controller management page, url: 'http://10.10.8.3:80/', always-run: true, client: {ignore-redirect: true, timeout: 2s}, conditions: *web}
+      - {name: mpno03 Controller secure management listener, url: 'tcp://10.10.8.3:443', always-run: true, client: {timeout: 2s}, conditions: *up}
+      - {name: mpno03 Omada application web listener, url: 'tcp://10.10.8.3:8043', always-run: true, client: {timeout: 2s}, conditions: *up}
+      - {name: mpno03 Omada application web response, url: 'http://10.10.8.3:8088/', always-run: true, client: {ignore-redirect: true, timeout: 2s}, conditions: *web}
+      - {name: mpno03 Guest portal listener, url: 'tcp://10.10.8.3:8843', always-run: true, client: {timeout: 2s}, conditions: *up}
+      - {name: mpno03 Legacy device management, url: 'tcp://10.10.8.3:29811', always-run: true, client: {timeout: 2s}, conditions: *up}
+      - {name: mpno03 Legacy device adoption, url: 'tcp://10.10.8.3:29812', always-run: true, client: {timeout: 2s}, conditions: *up}
+      - {name: mpno03 Legacy firmware upgrade, url: 'tcp://10.10.8.3:29813', always-run: true, client: {timeout: 2s}, conditions: *up}
+      - {name: mpno03 Device management channel, url: 'tcp://10.10.8.3:29814', always-run: true, client: {timeout: 2s}, conditions: *up}
+      - {name: mpno03 Device data transfer, url: 'tcp://10.10.8.3:29815', always-run: true, client: {timeout: 2s}, conditions: *up}
+      - {name: mpno03 Device remote terminal, url: 'tcp://10.10.8.3:29816', always-run: true, client: {timeout: 2s}, conditions: *up}
+      - {name: mpno03 Device monitoring channel, url: 'tcp://10.10.8.3:29817', always-run: true, client: {timeout: 2s}, conditions: *up}
+      - {name: mpno04 AP management reachability, url: 'icmp://10.10.8.10', client: {timeout: 2s}, conditions: *up}
 
   - name: TrueNAS
     group: Physical appliances
     interval: 1m
     endpoints:
       - {name: NAS reachability, url: 'icmp://10.10.8.20', conditions: *up}
-      - {name: TrueNAS management page, url: 'http://10.10.8.20:80/', always-run: true, client: *direct, conditions: *web}
+      - {name: TrueNAS management page, url: 'http://10.10.8.20:80/', always-run: true, client: &direct {ignore-redirect: true}, conditions: *web}
       - {name: TrueNAS secure management listener, url: 'tcp://10.10.8.20:443', always-run: true, conditions: *up}
       - {name: TrueNAS administration shell, url: 'tcp://10.10.8.20:22', always-run: true, conditions: *up}
       - {name: Samba file shares, url: 'tcp://10.10.20.20:445', always-run: true, conditions: *up}

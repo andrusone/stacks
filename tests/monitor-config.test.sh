@@ -14,11 +14,14 @@ export MON_CONFIG_DIR="$T/config"
 S="$T/stub"; mkdir "$S"; export STUB_LOG="$T/log" MON_SUDO='' PATH="$S:$PATH"
 # shellcheck disable=SC2016 # the stub scripts read $* at run time
 printf '%s\n' '#!/usr/bin/env bash' 'echo "chown $*" >> "$STUB_LOG"' > "$S/chown"; chmod +x "$S/chown"
+# ST496: systemctl is logged, not run, so a restart is one line in the log.
+# shellcheck disable=SC2016 # the stub scripts read $* at run time
+printf '%s\n' '#!/usr/bin/env bash' 'echo "systemctl $*" >> "$STUB_LOG"' > "$S/systemctl"; chmod +x "$S/systemctl"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-# (1) The copy is the owner's file as of 2026-12-05 (ST495 version 5; the prototype is PRO001's file, see SPEC-monitor.md).
-want_hash='61a057abf58bc3350613791eda4ac1bfe58ce720b0b78e2dbe45241bd87b637d'
+# (1) The copy is the owner's file as of 2026-12-05 (ST496 version 6; the prototype is PRO001's file, see SPEC-monitor.md).
+want_hash='8f909d4fb64383cd97691beea0debfe9f864e3c02160d2dbfbbea59dbe338d0c'
 [ "$(sha256sum "$M/config.yaml" | cut -d' ' -f1)" = "$want_hash" ] || fail "config.yaml hash differs from the owner's file"
 
 # (1a) ST474: no Forgejo suite; one Omada network suite holding every old Omada address; the Gatus probe is loopback;
@@ -69,16 +72,25 @@ done
 [ "$(printf '%s\n' "$core" | grep -c 'always-run: true')" = "$(printf '%s\n' "$core" | grep -c '      - ')" ] || fail "an endpoint in Network Core Services is not always-run"
 ! grep -q '^external-endpoints:' "$CFG" || fail "config.yaml still has an external-endpoints section (ST475 push design)"
 
+# (1c) ST496: every Omada Network endpoint has a 2s client timeout; 21 endpoints at 2s is 42s, under the 1m interval.
+omada_eps="$(printf '%s\n' "$omada" | grep -c '^      - {name: ')"
+omada_to="$(printf '%s\n' "$omada" | grep '^      - {name: ' | grep -c 'client: {[^}]*timeout: 2s[^}]*}')"
+[ "$omada_eps" = "$omada_to" ] || fail "$((omada_eps - omada_to)) Omada Network endpoint(s) without a 2s client timeout"
+[ "$((omada_eps * 2))" -lt 60 ] || fail "Omada Network worst case $((omada_eps * 2))s is not under the 1m interval"
+printf '%s\n' "$body" | grep -Fq 'ignore-redirect' || fail "the web checks lost ignore-redirect"
+
 echo "ok config structure: no Forgejo, one Omada Network suite (mpno04 at 10.10.8.10), no Gatus or iSCSI, unique names, aliases defined, one Network Core Services suite with NTP udp endpoints"
 
 # (2) plan on an empty folder: two files would be written, nothing is.
 out="$(bash "$STEP" plan)"
-[ "$out" = "$(printf 'would: config.yaml\nwould: storage.yaml\nchanges: 2')" ] || fail "plan output wrong: $out"
+[ "$out" = "$(printf 'would: config.yaml\nwould: storage.yaml\nwould: restart gatus\nchanges: 3')" ] || fail "plan output wrong: $out"
 [ ! -e "$MON_CONFIG_DIR" ] || fail "plan wrote the folder"
 
 # (3) apply: config.yaml identical, storage.yaml has the line, mode 640.
 out="$(bash "$STEP" apply)"
-[ "$out" = "$(printf 'wrote: config.yaml\nwrote: storage.yaml\nchanges: 2')" ] || fail "apply output wrong: $out"
+[ "$out" = "$(printf 'wrote: config.yaml\nwrote: storage.yaml\ndone: restart gatus (config.yaml changed)\nchanges: 3')" ] || fail "apply output wrong: $out"
+[ "$(grep -c '^systemctl restart gatus.service$' "$STUB_LOG")" = 1 ] || fail "a first install did not restart gatus exactly once"
+: > "$STUB_LOG"
 cmp "$M/config.yaml" "$MON_CONFIG_DIR/config.yaml" || fail "config.yaml differs from the stack copy"
 [ "$(cat "$MON_CONFIG_DIR/storage.yaml")" = 'storage: {type: sqlite, path: /svr/monitor/data/data.db}' ] || fail "storage.yaml line wrong"
 for f in config.yaml storage.yaml; do
@@ -88,12 +100,22 @@ done
 # (4) a rerun and the plan after it end changes: 0.
 [ "$(bash "$STEP" apply | tail -n 1)" = "changes: 0" ] || fail "rerun did not end changes: 0"
 [ "$(bash "$STEP" plan | tail -n 1)" = "changes: 0" ] || fail "plan after rerun did not end changes: 0"
+[ ! -s "$STUB_LOG" ] || fail "an unchanged rerun ran a command: $(cat "$STUB_LOG")"
+
+# (4a) ST496: a changed storage.yaml alone is written and counted, and gatus is not restarted (only config.yaml restarts it).
+rm -f "$MON_CONFIG_DIR/storage.yaml"
+[ "$(bash "$STEP" apply)" = "$(printf 'wrote: storage.yaml\nchanges: 1')" ] || fail "a missing storage.yaml did not give one change"
+! grep -q 'systemctl' "$STUB_LOG" || fail "a storage.yaml-only change restarted gatus"
+: > "$STUB_LOG"
 
 # (5) a changed copy is rewritten and counted; plan shows it first.
 printf 'edited: true\n' >> "$MON_CONFIG_DIR/config.yaml"
-[ "$(bash "$STEP" plan)" = "$(printf 'would: config.yaml\nchanges: 1')" ] || fail "plan missed a changed config.yaml"
-[ "$(bash "$STEP" apply)" = "$(printf 'wrote: config.yaml\nchanges: 1')" ] || fail "apply did not rewrite a changed config.yaml"
+[ "$(bash "$STEP" plan)" = "$(printf 'would: config.yaml\nwould: restart gatus\nchanges: 2')" ] || fail "plan missed a changed config.yaml"
+[ ! -s "$STUB_LOG" ] || fail "plan ran a command: $(cat "$STUB_LOG")"
+[ "$(bash "$STEP" apply)" = "$(printf 'wrote: config.yaml\ndone: restart gatus (config.yaml changed)\nchanges: 2')" ] || fail "apply did not rewrite a changed config.yaml"
 cmp "$M/config.yaml" "$MON_CONFIG_DIR/config.yaml" || fail "rewritten config.yaml differs from the stack copy"
+[ "$(grep -c '^systemctl restart gatus.service$' "$STUB_LOG")" = 1 ] || fail "a changed config.yaml did not restart gatus exactly once"
+: > "$STUB_LOG"
 
 # (6) no plan or apply argument exits 1.
 if bash "$STEP" > /dev/null 2>&1; then fail "accepted no argument"; fi
@@ -103,12 +125,13 @@ if bash "$STEP" bogus > /dev/null 2>&1; then fail "accepted a bogus argument"; f
 # shellcheck disable=SC2016 # the stub scripts read $* and $@ at run time
 printf '%s\n' '#!/usr/bin/env bash' 'echo "sudo $*" >> "$STUB_LOG"' 'exec "$@"' > "$S/sudo"; chmod +x "$S/sudo"
 rm -rf "$MON_CONFIG_DIR"; : > "$STUB_LOG"
-[ "$(MON_SUDO=sudo bash "$STEP" apply | tail -n 1)" = "changes: 2" ] || fail "apply through sudo did not end changes: 2"
-for c in 'sudo mkdir -p' 'sudo install -m 640' 'sudo chown monitor:monitor'; do
+[ "$(MON_SUDO=sudo bash "$STEP" apply | tail -n 1)" = "changes: 3" ] || fail "apply through sudo did not end changes: 3"
+for c in 'sudo mkdir -p' 'sudo install -m 640' 'sudo chown monitor:monitor' 'sudo systemctl restart gatus.service'; do
   grep -Fq "$c" "$STUB_LOG" || fail "no '$c' through MON_SUDO"
 done
 : > "$STUB_LOG"
 [ "$(MON_SUDO=sudo bash "$STEP" apply | tail -n 1)" = "changes: 0" ] || fail "sudo rerun did not end changes: 0"
 ! grep -q '^sudo install' "$STUB_LOG" || fail "a rerun installed through sudo"
+! grep -q 'systemctl' "$STUB_LOG" || fail "a rerun restarted gatus"
 
 echo "ok"
