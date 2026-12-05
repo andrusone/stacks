@@ -1,11 +1,12 @@
-# Owner's Gatus configuration, version 4 (2026-12-05, ST483): the two core DNS suites are one suite, Network Core Services, with each
+# Owner's Gatus configuration, version 5 (2026-12-05, ST495): suites renamed (Omada Network, TrueNAS, Proxmox, Plex, Media Automation);
+# the Gatus suite and the iSCSI endpoint removed; the access point probed at 10.10.8.10. Version 4 (ST483): the two core DNS suites are one suite, Network Core Services, with each
 # node's NTP port. Version 3 (ST474): Forgejo suites removed; the four Omada suites are one suite, Omada network, with each name
 # prefixed by its device; the Gatus suite probes its own loopback address.
 # Gatus keys an endpoint as group + name, so every endpoint name must be unique within its group
 # (PRO001 H1: the first sample panicked on "Ping" in two suites of one group). Keep names device-specific.
 # Gatus needs a separate `storage:` file beside this one to keep history across restarts (PRO001 H6).
 suites:
-  - name: Omada network
+  - name: Omada Network
     group: Physical appliances
     interval: 1m
     endpoints:
@@ -29,9 +30,9 @@ suites:
       - {name: mpno03 Device data transfer, url: 'tcp://10.10.8.3:29815', always-run: true, conditions: *up}
       - {name: mpno03 Device remote terminal, url: 'tcp://10.10.8.3:29816', always-run: true, conditions: *up}
       - {name: mpno03 Device monitoring channel, url: 'tcp://10.10.8.3:29817', always-run: true, conditions: *up}
-      - {name: mpno04 AP management reachability, url: 'icmp://10.10.8.4', conditions: *up}
+      - {name: mpno04 AP management reachability, url: 'icmp://10.10.8.10', conditions: *up}
 
-  - name: mpsx01 - TrueNAS
+  - name: TrueNAS
     group: Physical appliances
     interval: 1m
     endpoints:
@@ -40,9 +41,8 @@ suites:
       - {name: TrueNAS secure management listener, url: 'tcp://10.10.8.20:443', always-run: true, conditions: *up}
       - {name: TrueNAS administration shell, url: 'tcp://10.10.8.20:22', always-run: true, conditions: *up}
       - {name: Samba file shares, url: 'tcp://10.10.20.20:445', always-run: true, conditions: *up}
-      - {name: VM storage iSCSI target, url: 'tcp://10.10.70.20:3260', always-run: true, conditions: *up}
 
-  - name: mpcx01 - Proxmox
+  - name: Proxmox
     group: Physical appliances
     interval: 1m
     endpoints:
@@ -50,14 +50,6 @@ suites:
       - {name: Proxmox management API listener, url: 'tcp://10.10.8.21:8006', always-run: true, conditions: *up}
       - {name: Proxmox administration shell, url: 'tcp://10.10.8.21:22', always-run: true, conditions: *up}
       - {name: Proxmox SPICE console proxy, url: 'tcp://10.10.8.21:3128', always-run: true, conditions: *up}
-
-  - name: Gatus
-    group: Applications
-    interval: 1m
-    endpoints:
-      - name: Gatus health response
-        url: http://127.0.0.1:8080/health
-        conditions: ['[STATUS] == 200', '[BODY] == UP']
 
   # ST483 (OC21 row 2026-12-05): one suite for both core nodes. Each node's chrony check is its NTP port (a UDP socket, no secret,
   # no push); `check-core.sh` is the proof of synchronisation. Every endpoint is always-run, so one dead node does not hide the other.
@@ -90,7 +82,7 @@ suites:
         conditions: ['[DNS_RCODE] == NOERROR', '[BODY] == 10.10.8.1']
       - {name: ns2 NTP listener, url: 'udp://10.10.20.24:123', always-run: true, conditions: *up}
 
-  - name: Plex and media storage
+  - name: Plex
     group: Applications
     interval: 1m
     endpoints:
@@ -103,7 +95,7 @@ suites:
         conditions: *up
       # From Plex: check the mounted share and Kometa's last successful run.
 
-  - name: Downloads and automation
+  - name: Media Automation
     group: Applications
     interval: 1m
     endpoints:

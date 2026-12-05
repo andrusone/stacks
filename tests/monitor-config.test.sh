@@ -17,21 +17,33 @@ printf '%s\n' '#!/usr/bin/env bash' 'echo "chown $*" >> "$STUB_LOG"' > "$S/chown
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-# (1) The copy is the owner's file as of 2026-12-05 (ST483 version 4; the prototype is PRO001's file, see SPEC-monitor.md).
-want_hash='3e350d943e1a8116100c6f265ed5a8ee1f5d6850fbc3fe51c5245e7fc2d4ed24'
+# (1) The copy is the owner's file as of 2026-12-05 (ST495 version 5; the prototype is PRO001's file, see SPEC-monitor.md).
+want_hash='61a057abf58bc3350613791eda4ac1bfe58ce720b0b78e2dbe45241bd87b637d'
 [ "$(sha256sum "$M/config.yaml" | cut -d' ' -f1)" = "$want_hash" ] || fail "config.yaml hash differs from the owner's file"
 
 # (1a) ST474: no Forgejo suite; one Omada network suite holding every old Omada address; the Gatus probe is loopback;
 # endpoint names are unique within each group; every alias used is defined. No gatus binary runs here, so this is structure only.
 CFG="$M/config.yaml"
 grep -Eq '^ *- ?\{?name: Forgejo|^  - name: Forgejo' "$CFG" && fail "a Forgejo suite is still in config.yaml"
-[ "$(grep -c '^  - name: Omada network$' "$CFG")" = 1 ] || fail "want exactly one Omada network suite"
-omada="$(awk '/^  - name: /{on = ($0 == "  - name: Omada network")} on' "$CFG")"
-for n in 1 2 3 4; do
-  printf '%s\n' "$omada" | grep -Fq "10.10.8.$n" || fail "the Omada network suite does not hold 10.10.8.$n"
+[ "$(grep -c '^  - name: Omada Network$' "$CFG")" = 1 ] || fail "want exactly one Omada Network suite"
+omada="$(awk '/^  - name: /{on = ($0 == "  - name: Omada Network")} on' "$CFG")"
+for n in 1 2 3; do
+  printf '%s\n' "$omada" | grep -Fq "10.10.8.$n" || fail "the Omada Network suite does not hold 10.10.8.$n"
 done
-grep -Fq 'url: http://127.0.0.1:8080/health' "$CFG" || fail "the Gatus suite does not probe 127.0.0.1:8080/health"
-grep -Fq '10.10.20.29' "$CFG" && fail "the Gatus suite still probes 10.10.20.29"
+printf '%s\n' "$omada" | grep -Fq "icmp://10.10.8.10'" || fail "mpno04 does not probe 10.10.8.10 (ST495)"
+printf '%s\n' "$omada" | grep -Fq "10.10.8.4" && fail "mpno04 still probes 10.10.8.4 (ST495)"
+# (1a') ST495: the Gatus suite is gone (no loopback probe, no 10.10.20.29), the iSCSI endpoint is gone (the monitor does not probe VLAN 70),
+# and the five renamed suites carry their new names with no device code.
+body="$(grep -v '^ *#' "$CFG")"   # the header comments may name what was removed
+printf '%s\n' "$body" | grep -Fq 'Gatus' && fail "config.yaml still names Gatus (the Gatus suite and its probe must be removed)"
+printf '%s\n' "$body" | grep -Eq '127\.0\.0\.1|10\.10\.20\.29' && fail "config.yaml still probes loopback or 10.10.20.29"
+printf '%s\n' "$body" | grep -Eq '10\.10\.70\.|3260' && fail "config.yaml still probes the storage network (iSCSI, VLAN 70)"
+for name in 'Omada Network' 'TrueNAS' 'Proxmox' 'Plex' 'Media Automation' 'Network Core Services'; do
+  [ "$(grep -c "^  - name: $name\$" "$CFG")" = 1 ] || fail "want exactly one suite named '$name'"
+done
+for old in 'Omada network' 'mpsx01 - TrueNAS' 'mpcx01 - Proxmox' 'Plex and media storage' 'Downloads and automation'; do
+  printf '%s\n' "$body" | grep -Fq "name: $old" && fail "config.yaml still has the old suite name '$old'"
+done
 dups="$(awk '
   /^    group: / { g = substr($0, 12) }
   /^      - [{]?name: / { n = $0; sub(/^      - [{]?name: /, "", n); sub(/[,}].*$/, "", n); sub(/ +$/, "", n); k = g "|" n; if (k in seen) print k; seen[k] = 1 }
@@ -57,7 +69,7 @@ done
 [ "$(printf '%s\n' "$core" | grep -c 'always-run: true')" = "$(printf '%s\n' "$core" | grep -c '      - ')" ] || fail "an endpoint in Network Core Services is not always-run"
 ! grep -q '^external-endpoints:' "$CFG" || fail "config.yaml still has an external-endpoints section (ST475 push design)"
 
-echo "ok config structure: no Forgejo, one Omada network suite, loopback Gatus, unique names, aliases defined, one Network Core Services suite with NTP udp endpoints"
+echo "ok config structure: no Forgejo, one Omada Network suite (mpno04 at 10.10.8.10), no Gatus or iSCSI, unique names, aliases defined, one Network Core Services suite with NTP udp endpoints"
 
 # (2) plan on an empty folder: two files would be written, nothing is.
 out="$(bash "$STEP" plan)"
