@@ -37,6 +37,24 @@ root_run() { if [ -n "$sudo_n" ]; then "${sudo_words[@]}" -n "$@"; else "${sudo_
 # change: a root command that must work; its output is hidden and its failure is one line.
 change() { root_run "$@" > /dev/null 2>&1 || fail "could not run: $*"; }
 
+# The apt index is refreshed once when no list under PLEX_APT_LISTS was written in 24 hours. An install that gets a 404 refreshes
+# it and retries once, but only when no refresh ran in this step: at most one update per step (SI-FR-05, ST473).
+APT_LISTS="${PLEX_APT_LISTS-/var/lib/apt/lists}"
+apt_install() {
+  local refreshed=no rc=0 out
+  if [ -z "$(find "$APT_LISTS" -maxdepth 1 -name '*_Packages*' -mmin -1440 -print -quit 2> /dev/null)" ]; then
+    change apt-get update
+    refreshed=yes
+  fi
+  out="$(root_run apt-get install -y "$@" 2>&1)" || rc=$?
+  if [ "$rc" -ne 0 ] && [ "$refreshed" = no ] && grep -q '404' <<< "$out"; then
+    change apt-get update
+    rc=0
+    out="$(root_run apt-get install -y "$@" 2>&1)" || rc=$?
+  fi
+  [ "$rc" -eq 0 ] || fail "could not run: apt-get install -y $*"
+}
+
 expected_conf() {
   printf '[Service]\nEnvironment="PLEX_MEDIA_SERVER_APPLICATION_SUPPORT_DIR=/svr/plex/data"\n'
 }
@@ -50,7 +68,7 @@ fetch_and_install() {
   curl -fsSL -o "$work/plexmediaserver.deb" "$url" 2> /dev/null || fail "could not download $url"
   actual="$(sha256sum "$work/plexmediaserver.deb" | cut -d' ' -f1)"
   [ "$actual" = "$want_sha" ] || fail "refused the Plex .deb: SHA-256 $actual is not $want_sha"
-  change apt-get install -y "$work/plexmediaserver.deb"
+  apt_install "$work/plexmediaserver.deb"
 }
 
 n=0

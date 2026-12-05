@@ -58,6 +58,24 @@ if [ "$mode" = apply ]; then
   [ -f "$req" ] && [ "$(sum_of "$req")" = "$req_sha" ] || fail "requirements.txt is missing or not the pinned SHA-256; nothing installed"
 fi
 
+# The apt index is refreshed once when no list under PLEX_APT_LISTS was written in 24 hours. An install that gets a 404 refreshes
+# it and retries once, but only when no refresh ran in this step: at most one update per step (SI-FR-05, ST473). Apply only.
+APT_LISTS="${PLEX_APT_LISTS-/var/lib/apt/lists}"
+apt_install() {
+  local refreshed=no rc=0 out
+  if [ -z "$(find "$APT_LISTS" -maxdepth 1 -name '*_Packages*' -mmin -1440 -print -quit 2> /dev/null)" ]; then
+    quiet "could not update the apt index" root_run apt-get update
+    refreshed=yes
+  fi
+  out="$(root_run apt-get install -y "$@" 2>&1)" || rc=$?
+  if [ "$rc" -ne 0 ] && [ "$refreshed" = no ] && grep -q '404' <<< "$out"; then
+    quiet "could not update the apt index" root_run apt-get update
+    rc=0
+    out="$(root_run apt-get install -y "$@" 2>&1)" || rc=$?
+  fi
+  [ "$rc" -eq 0 ] || fail "apt-get install $* failed"
+}
+
 changes=0
 if ! getent passwd kometa > /dev/null 2>&1; then
   changes=$((changes + 1))
@@ -74,7 +92,7 @@ if ! venv_ok; then # ST429: a host without python3-venv cannot build the venv; i
   if [ "$mode" = plan ]; then
     echo "would: install python3-venv"
   else
-    quiet "could not install python3-venv" root_run apt-get install -y python3-venv
+    apt_install python3-venv
     echo "done: install python3-venv"
   fi
 fi
