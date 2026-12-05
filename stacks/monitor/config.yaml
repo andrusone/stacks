@@ -1,48 +1,35 @@
+# Owner's Gatus configuration, version 3 (2026-12-04, ST474): Forgejo suites removed; the four Omada suites are one
+# suite, Omada network, with each name prefixed by its device; the Gatus suite probes its own loopback address.
 # Owner's Gatus configuration, version 2 (2026-11-29). Replaces the first sample.
 # Gatus keys an endpoint as group + name, so every endpoint name must be unique within its group
 # (PRO001 H1: the first sample panicked on "Ping" in two suites of one group). Keep names device-specific.
 # Gatus needs a separate `storage:` file beside this one to keep history across restarts (PRO001 H6).
 suites:
-  - name: mpno01 - ER8411 gateway
+  - name: Omada network
     group: Physical appliances
     interval: 1m
     endpoints:
-      - {name: Gateway reachability, url: 'icmp://10.10.8.1', conditions: &up ['[CONNECTED] == true']}
-      - {name: Gateway management page, url: 'http://10.10.8.1:80/', always-run: true, client: &direct {ignore-redirect: true}, conditions: &web ['[STATUS] >= 200', '[STATUS] < 400']}
-      - {name: Gateway DNS listener, url: 'tcp://10.10.8.1:53', always-run: true, conditions: *up}
-      - {name: Gateway secure management listener, url: 'tcp://10.10.8.1:443', always-run: true, conditions: *up}
-
-  - name: mpno02 - Omada switch
-    group: Physical appliances
-    interval: 1m
-    endpoints:
-      - {name: Switch reachability, url: 'icmp://10.10.8.2', conditions: *up}
-      - {name: Switch management page, url: 'http://10.10.8.2:80/', always-run: true, client: *direct, conditions: *web}
-      - {name: Switch secure management listener, url: 'tcp://10.10.8.2:443', always-run: true, conditions: *up}
-
-  - name: mpno03 - OC200 controller
-    group: Physical appliances
-    interval: 1m
-    endpoints:
-      - {name: Controller reachability, url: 'icmp://10.10.8.3', conditions: *up}
-      - {name: Controller management page, url: 'http://10.10.8.3:80/', always-run: true, client: *direct, conditions: *web}
-      - {name: Controller secure management listener, url: 'tcp://10.10.8.3:443', always-run: true, conditions: *up}
-      - {name: Omada application web listener, url: 'tcp://10.10.8.3:8043', always-run: true, conditions: *up}
-      - {name: Omada application web response, url: 'http://10.10.8.3:8088/', always-run: true, client: *direct, conditions: *web}
-      - {name: Guest portal listener, url: 'tcp://10.10.8.3:8843', always-run: true, conditions: *up}
-      - {name: Legacy device management, url: 'tcp://10.10.8.3:29811', always-run: true, conditions: *up}
-      - {name: Legacy device adoption, url: 'tcp://10.10.8.3:29812', always-run: true, conditions: *up}
-      - {name: Legacy firmware upgrade, url: 'tcp://10.10.8.3:29813', always-run: true, conditions: *up}
-      - {name: Device management channel, url: 'tcp://10.10.8.3:29814', always-run: true, conditions: *up}
-      - {name: Device data transfer, url: 'tcp://10.10.8.3:29815', always-run: true, conditions: *up}
-      - {name: Device remote terminal, url: 'tcp://10.10.8.3:29816', always-run: true, conditions: *up}
-      - {name: Device monitoring channel, url: 'tcp://10.10.8.3:29817', always-run: true, conditions: *up}
-
-  - name: mpno04 - EAP660 HD
-    group: Physical appliances
-    interval: 1m
-    endpoints:
-      - {name: AP management reachability, url: 'icmp://10.10.8.4', conditions: *up}
+      - {name: mpno01 Gateway reachability, url: 'icmp://10.10.8.1', conditions: &up ['[CONNECTED] == true']}
+      - {name: mpno01 Gateway management page, url: 'http://10.10.8.1:80/', always-run: true, client: &direct {ignore-redirect: true}, conditions: &web ['[STATUS] >= 200', '[STATUS] < 400']}
+      - {name: mpno01 Gateway DNS listener, url: 'tcp://10.10.8.1:53', always-run: true, conditions: *up}
+      - {name: mpno01 Gateway secure management listener, url: 'tcp://10.10.8.1:443', always-run: true, conditions: *up}
+      - {name: mpno02 Switch reachability, url: 'icmp://10.10.8.2', conditions: *up}
+      - {name: mpno02 Switch management page, url: 'http://10.10.8.2:80/', always-run: true, client: *direct, conditions: *web}
+      - {name: mpno02 Switch secure management listener, url: 'tcp://10.10.8.2:443', always-run: true, conditions: *up}
+      - {name: mpno03 Controller reachability, url: 'icmp://10.10.8.3', conditions: *up}
+      - {name: mpno03 Controller management page, url: 'http://10.10.8.3:80/', always-run: true, client: *direct, conditions: *web}
+      - {name: mpno03 Controller secure management listener, url: 'tcp://10.10.8.3:443', always-run: true, conditions: *up}
+      - {name: mpno03 Omada application web listener, url: 'tcp://10.10.8.3:8043', always-run: true, conditions: *up}
+      - {name: mpno03 Omada application web response, url: 'http://10.10.8.3:8088/', always-run: true, client: *direct, conditions: *web}
+      - {name: mpno03 Guest portal listener, url: 'tcp://10.10.8.3:8843', always-run: true, conditions: *up}
+      - {name: mpno03 Legacy device management, url: 'tcp://10.10.8.3:29811', always-run: true, conditions: *up}
+      - {name: mpno03 Legacy device adoption, url: 'tcp://10.10.8.3:29812', always-run: true, conditions: *up}
+      - {name: mpno03 Legacy firmware upgrade, url: 'tcp://10.10.8.3:29813', always-run: true, conditions: *up}
+      - {name: mpno03 Device management channel, url: 'tcp://10.10.8.3:29814', always-run: true, conditions: *up}
+      - {name: mpno03 Device data transfer, url: 'tcp://10.10.8.3:29815', always-run: true, conditions: *up}
+      - {name: mpno03 Device remote terminal, url: 'tcp://10.10.8.3:29816', always-run: true, conditions: *up}
+      - {name: mpno03 Device monitoring channel, url: 'tcp://10.10.8.3:29817', always-run: true, conditions: *up}
+      - {name: mpno04 AP management reachability, url: 'icmp://10.10.8.4', conditions: *up}
 
   - name: mpsx01 - TrueNAS
     group: Physical appliances
@@ -69,7 +56,7 @@ suites:
     interval: 1m
     endpoints:
       - name: Gatus health response
-        url: http://10.10.20.29:8080/health
+        url: http://127.0.0.1:8080/health
         conditions: ['[STATUS] == 200', '[BODY] == UP']
 
   - name: vpnx01 - DNS and time
@@ -137,20 +124,3 @@ suites:
         always-run: true
         conditions: *arr
       # Check Mullvad egress from qBittorrent's network context.
-
-  - name: Forgejo
-    group: Production applications
-    interval: 1m
-    endpoints:
-      - name: Forgejo application health
-        url: http://10.10.20.27:3000/api/healthz
-        conditions: ['[STATUS] == 200', '[BODY].status == pass']
-
-  - name: Forgejo Actions runner
-    group: Production applications
-    interval: 1m
-    endpoints:
-      - name: Runner host reachability
-        url: icmp://10.10.20.28
-        conditions: *up
-      # Add a scheduled job targeted to this runner to verify execution.
