@@ -61,6 +61,7 @@ if ! root_run test -f "$tokens"; then
   if [ "$mode" = plan ]; then
     echo "would: create $tokens (placeholder tokens, mode 600)"
   else
+    root_run mkdir -p "$(dirname "$tokens")"
     root_run install -m 600 /dev/null "$tokens"
     printf '%s=%s\n' MON_CHRONY_TOKEN_VPNX01 placeholder MON_CHRONY_TOKEN_VPNX02 placeholder | root_run tee "$tokens" >/dev/null
     echo "done: create $tokens (placeholder tokens, mode 600)"
