@@ -15,9 +15,28 @@ fi
 missing=()
 [ "${#GO[@]}" -gt 0 ] || missing+=("Go")
 command -v git >/dev/null 2>&1 || missing+=("git")
+command -v sudo >/dev/null 2>&1 || missing+=("sudo")
 if [ "${#missing[@]}" -gt 0 ]; then
   echo "error: missing ${missing[*]}. Run ./setup.sh --profile server from your machine clone, then run this again." >&2
   exit 1
+fi
+
+# SI-FR-10 (ST498): a run that reads or changes root-owned state needs sudo, and the steps call sudo themselves.
+# Check it here, before any step, so the password is asked once, up front, and never in the middle of a run.
+needs_root=""
+for arg in "$@"; do
+  case "$arg" in
+    --help) needs_root=""; break ;;
+    --stack | --apply | --check) needs_root=1 ;;
+  esac
+done
+if [ -n "$needs_root" ] && ! sudo -n true 2>/dev/null; then
+  if [ ! -t 0 ]; then
+    printf 'no terminal to ask for the sudo password; run: sudo -v && %s%s\n' "$ROOT/setup-stacks.sh" "$(printf ' %q' "$@")" >&2
+    exit 1
+  fi
+  echo "setup-stacks.sh needs sudo: its steps read root-owned files and change system files. Asking for your password once." >&2
+  sudo -v || exit 1
 fi
 
 cd "$ROOT"
