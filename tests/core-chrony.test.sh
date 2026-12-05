@@ -184,6 +184,9 @@ out="$(CORE_CHECK_WAIT=0 bash "$CHECK" 2>&1)" && fail "check passed with a token
 case "$out" in *"not mode 600"*) ;; *) fail "check did not name the token file: $out" ;; esac
 chmod 600 "$T/push.token"
 [ -z "$(CORE_CHECK_WAIT=0 bash "$CHECK" 2>&1)" ] || fail "check did not pass with the timer and token right"
+# (15) ST475: a quoted CORE_PUSH_TOKEN_FILE is read without its quotes (as 40-chrony reads CORE_MONITOR_URL): the check passes on the mode-600 file.
+printf '%s\n' "CORE_PUSH_TOKEN_FILE=\"$T/push.token\"" >> "$CORE_ENV"
+[ -z "$(CORE_CHECK_WAIT=0 bash "$CHECK" 2>&1)" ] || fail "check did not strip the quotes from CORE_PUSH_TOKEN_FILE"
 
 [ "$(wc -l < "$STEP")" -le 120 ] || fail "40-chrony is over 120 lines"
 
