@@ -42,9 +42,9 @@ The monitor must sit on a network that reaches VLANs 8, 20 and 70: the managemen
 
 `bash stacks/monitor/tools/reach.sh` lists which targets this VM cannot reach: `reach  <address>:<port>  unreachable from here (timeout)` or `refused`, then `n of m targets reachable from this VM (<its address>, subnet <its network>)`. It is a note, never a fault, and it is not part of `--check` yet (a run probes every target, which takes minutes).
 
-From a VLAN 30 test VM, the targets expected red are the Proxmox suite (`mpcx01`), the TrueNAS suite (`mpsx01`), and the Omada switch, controller and AP entries (`mpno02` to `mpno04`, at `10.10.8.2` to `10.10.8.4`). The gateway (`mpno01`, `10.10.8.1`) answers from there.
+From a VLAN 30 test VM, the targets expected red are the Proxmox suite (`mpcx01`), the TrueNAS suite (`mpsx01`), and the Omada switch, controller and AP entries (`mpno02` to `mpno04`, at `10.10.8.2` to `10.10.8.4`). The gateway (`mpno01`, `10.10.8.1`) answers from there. `vpnx01 - DNS and time` (`10.10.20.21`) is also red from there, but fast: nothing answers on port 53, which is the server being replaced, not a dropped route.
 
-- `refused` means the host answered and the port is closed: the route is open.
+- `refused` means something answered at once that the port is closed. Usually the host, so the route is open; a router that rejects the traffic reads the same, so confirm with the manual check below.
 - `timeout` means no answer at all: the packets were dropped on the way. A `timeout` on a `mp*` suite is a dropped route, not a closed service.
 
 To check one target by hand from the monitor's VM:
