@@ -114,7 +114,13 @@ cat > "$APT_BIN/curl" <<'STUB'
 #!/usr/bin/env bash
 cp "$APT_STATE/kometa.tar.gz" "$3"
 STUB
-for stub in getent chown chmod; do printf '#!/usr/bin/env bash\nexit 0\n' > "$APT_BIN/$stub"; done
+for stub in getent chown chmod systemctl; do printf '#!/usr/bin/env bash\nexit 0\n' > "$APT_BIN/$stub"; done
+# mullvad: logged in, so the step makes no login; the settings read as empty and are set (each set exits 0).
+cat > "$APT_BIN/mullvad" <<'STUB'
+#!/usr/bin/env bash
+if [ "$1 $2" = "account get" ]; then echo "Mullvad account: 1234 5678 9012"; fi
+exit 0
+STUB
 chmod +x "$APT_BIN"/*
 
 # apt_case fresh|stale [marker...]: a clean state. The index is fresh (written now) or stale (two days old); each marker is a flag file.
@@ -162,8 +168,9 @@ echo "ok: qbt apply, 404 after a refresh: no second update"
 # qbt: a fresh index and a non-404 failure: no update at all, one install, exit 1.
 apt_case fresh apt_fail
 apt_run "$QBT_STEP" "${QBT_ENV_ARGS[@]}"
-[ "$rc" -eq 1 ] && [ "$(apt_calls | wc -l)" -eq 1 ] && ! grep -q 'apt-get update' <<< "$(apt_calls)" \
-  || fail "qbt non-404 failure: expected one install and no update, exit 1 (rc $rc)"
+if [ "$rc" -ne 1 ] || [ "$(apt_calls | wc -l)" -ne 1 ] || grep -q 'apt-get update' <<< "$(apt_calls)"; then
+  fail "qbt non-404 failure: expected one install and no update, exit 1 (rc $rc)"
+fi
 echo "ok: qbt apply, non-404 failure: one install, no update"
 
 # qbt: the pinned package is present: no apt-get at all.
@@ -199,8 +206,86 @@ echo "ok: kometa apply, fresh index: install, 404, update, retry"
 
 kometa_case fresh apt_fail
 apt_run "$PLEX_STEP" "${PLEX_ENV_ARGS[@]}" "${KOMETA_PINS[@]}"
-[ "$(apt_calls | wc -l)" -eq 1 ] && ! grep -q 'apt-get update' <<< "$(apt_calls)" && grep -q 'apt-get install python3-venv failed' "$T/apt-err" \
-  || fail "kometa non-404 failure: expected one install, no update, and its error line"
+if [ "$(apt_calls | wc -l)" -ne 1 ] || grep -q 'apt-get update' <<< "$(apt_calls)" || ! grep -q 'apt-get install python3-venv failed' "$T/apt-err"; then
+  fail "kometa non-404 failure: expected one install, no update, and its error line"
+fi
 echo "ok: kometa apply, non-404 failure: one install, no update"
+
+# (4) SI-FR-05 (ST473): the Plex .deb install (10-plex) and the Mullvad install (10-mullvad) follow the same rule: at most one apt-get
+# update per step. The .deb is the tarball fixture (its SHA-256 is the pin), so the step's download and check pass.
+plex_case() { # plex_case fresh|stale [marker...]: a clean apt state, then the .deb fixture and its pin
+  apt_case "$@"
+  kometa_pins
+  PLEX_DEB_PINS=("PLEX_DEB_URL=https://example.invalid/plexmediaserver.deb" \
+    "PLEX_DEB_SHA256=$(sha256sum "$APT_STATE/kometa.tar.gz" | cut -d' ' -f1)")
+}
+# The .deb path is a temp file, so the calls are compared with it made fixed.
+plex_calls() { apt_calls | sed -E 's#^apt-get install -y .*plexmediaserver\.deb$#apt-get install -y DEB#'; }
+PLEX_DEB_ARGS=("PLEX_ENV=$T/none.env" "PLEX_ROOT=$T/plex-deb-root" "PLEX_SUDO=" "PLEX_APT_LISTS=$T/apt-lists")
+DEB_STEP="$ROOT/stacks/plex/install.d/10-plex"
+
+plex_case stale
+apt_run "$DEB_STEP" "${PLEX_DEB_ARGS[@]}" "${PLEX_DEB_PINS[@]}"
+[ "$rc" -eq 0 ] && [ "$(plex_calls)" = "$(printf '%s\n' 'apt-get update' 'apt-get install -y DEB')" ] \
+  || { cat "$T/apt-err" >&2; fail "plex .deb stale index: expected update then install, rc $rc, got: $(plex_calls | tr '\n' ' ')"; }
+echo "ok: plex .deb apply, stale index: update then install"
+
+plex_case fresh
+apt_run "$DEB_STEP" "${PLEX_DEB_ARGS[@]}" "${PLEX_DEB_PINS[@]}"
+[ "$rc" -eq 0 ] && [ "$(plex_calls)" = "$(printf '%s\n' 'apt-get install -y DEB' 'apt-get update' 'apt-get install -y DEB')" ] \
+  || { cat "$T/apt-err" >&2; fail "plex .deb fresh index: expected install, update, install, rc $rc, got: $(plex_calls | tr '\n' ' ')"; }
+echo "ok: plex .deb apply, fresh index: install, 404, update, retry"
+
+plex_case stale install_404
+apt_run "$DEB_STEP" "${PLEX_DEB_ARGS[@]}" "${PLEX_DEB_PINS[@]}"
+[ "$rc" -eq 1 ] && [ "$(plex_calls)" = "$(printf '%s\n' 'apt-get update' 'apt-get install -y DEB')" ] \
+  || fail "plex .deb 404 after a refresh: expected one update, one install, exit 1 (rc $rc)"
+echo "ok: plex .deb apply, 404 after a refresh: no second update"
+
+# Mullvad: the key is already in the root (its fingerprint check is not this test), and the source list is present or absent.
+MV_LIST='deb [signed-by=/usr/share/keyrings/mullvad-keyring.asc] https://repository.mullvad.net/deb/stable stable main'
+MV_ARGS=("QBT_ENV=$T/none.env" "QBT_ROOT=$T/mv-root" "QBT_SUDO=" "QBT_APT_LISTS=$T/apt-lists")
+MV_STEP="$ROOT/stacks/qbt/install.d/10-mullvad"
+mv_case() { # mv_case with-list|no-list fresh|stale [marker...]: a clean apt state and a Mullvad root
+  local listed="$1"; shift
+  rm -rf "$T/mv-root"; mkdir -p "$T/mv-root/usr/share/keyrings"
+  touch "$T/mv-root/usr/share/keyrings/mullvad-keyring.asc"
+  if [ "$listed" = with-list ]; then
+    mkdir -p "$T/mv-root/etc/apt/sources.list.d"; printf '%s\n' "$MV_LIST" > "$T/mv-root/etc/apt/sources.list.d/mullvad.list"
+  fi
+  apt_case "$@"
+}
+MV_PIN='apt-get install -y mullvad-vpn=2026.5'
+
+mv_case with-list stale
+apt_run "$MV_STEP" "${MV_ARGS[@]}"
+[ "$rc" -eq 0 ] && [ "$(apt_calls)" = "$(printf '%s\n' 'apt-get update' "$MV_PIN")" ] \
+  || { cat "$T/apt-err" >&2; fail "mullvad stale index: expected update then the pinned install, rc $rc, got: $(apt_calls | tr '\n' ' ')"; }
+echo "ok: mullvad apply, stale index: update then install"
+
+mv_case with-list fresh
+apt_run "$MV_STEP" "${MV_ARGS[@]}"
+[ "$rc" -eq 0 ] && [ "$(apt_calls)" = "$(printf '%s\n' "$MV_PIN" 'apt-get update' "$MV_PIN")" ] \
+  || { cat "$T/apt-err" >&2; fail "mullvad fresh index: expected install, update, install, rc $rc, got: $(apt_calls | tr '\n' ' ')"; }
+echo "ok: mullvad apply, fresh index: install, 404, update, retry"
+
+# No list yet: step 2 writes it and updates once. The index is still stale on disk, but that update is this step's only one.
+mv_case no-list stale
+apt_run "$MV_STEP" "${MV_ARGS[@]}"
+[ "$rc" -eq 0 ] && [ "$(apt_calls)" = "$(printf '%s\n' 'apt-get update' "$MV_PIN")" ] \
+  || { cat "$T/apt-err" >&2; fail "mullvad new list, stale index: expected one update then install, rc $rc, got: $(apt_calls | tr '\n' ' ')"; }
+echo "ok: mullvad apply, new source list: one update (step 2), then install"
+
+mv_case no-list fresh install_404
+apt_run "$MV_STEP" "${MV_ARGS[@]}"
+[ "$rc" -eq 1 ] && [ "$(apt_calls)" = "$(printf '%s\n' 'apt-get update' "$MV_PIN")" ] \
+  || fail "mullvad 404 after step 2's update: expected one update, one install, exit 1 (rc $rc)"
+echo "ok: mullvad apply, 404 after the step's update: no second update"
+
+mv_case with-list fresh apt_fail
+apt_run "$MV_STEP" "${MV_ARGS[@]}"
+[ "$rc" -eq 1 ] && [ "$(apt_calls)" = "$MV_PIN" ] \
+  || fail "mullvad non-404 failure: expected one install and no update, exit 1 (rc $rc)"
+echo "ok: mullvad apply, non-404 failure: one install, no update"
 
 echo "ok: plan-from-empty.test"

@@ -47,6 +47,12 @@ act() {
   run "${@:2}"
   echo "done: $1"
 }
+APT_LISTS="${QBT_APT_LISTS-/var/lib/apt/lists}"; refreshed=no # SI-FR-05 (ST473): one apt-get update per step, step 2's counts. Stale index: refresh first. 404: retry once after a refresh.
+apt_install() { local rc=0 out
+  if [ "$refreshed" = no ] && [ -z "$(find "$APT_LISTS" -maxdepth 1 -name '*_Packages*' -mmin -1440 -print -quit 2> /dev/null)" ]; then run apt-get update; refreshed=yes; fi
+  out="$(root_run apt-get install -y "$@" 2>&1)" || rc=$?
+  if [ "$rc" -ne 0 ] && [ "$refreshed" = no ] && grep -q '404' <<< "$out"; then run apt-get update; refreshed=yes; rc=0; out="$(root_run apt-get install -y "$@" 2>&1)" || rc=$?; fi
+  [ "$rc" -eq 0 ] || fail "apt-get install $* failed"; }
 # q ARGS: a read-only mullvad query; its output is kept, a failure reads as an empty answer.
 q() { root_run mullvad "$@" 2> /dev/null || true; }
 [ "$mode" = plan ] && [ "${sudo_words[0]:-}" = sudo ] && ! "${sudo_words[@]}" -n true 2> /dev/null && { echo "blocked: needs sudo to read mullvad settings" >&2; exit 1; }
@@ -75,14 +81,14 @@ if [ "$(cat "$list" 2> /dev/null || true)" != "$list_text" ]; then
   else
     run mkdir -p "$(dirname "$list")"
     printf '%s\n' "$list_text" | root_run tee "$list" > /dev/null || fail "could not write $list"
-    run apt-get update
+    run apt-get update; refreshed=yes
     echo "done: write $list, apt-get update"
   fi
 fi
 
 # 3. The package at the pin, whatever version is there now.
 installed="$(dpkg-query -W -f='${Version}' mullvad-vpn 2> /dev/null || true)"
-if [ "$installed" != "$PIN_VERSION" ]; then act "install mullvad-vpn $PIN_VERSION" apt-get install -y "mullvad-vpn=$PIN_VERSION"; fi
+if [ "$installed" != "$PIN_VERSION" ]; then n=$((n + 1)); if [ "$mode" = plan ]; then echo "would: install mullvad-vpn $PIN_VERSION"; else apt_install "mullvad-vpn=$PIN_VERSION"; echo "done: install mullvad-vpn $PIN_VERSION"; fi; fi
 
 # 4. The daemon: enabled and running.
 if ! systemctl is-enabled --quiet mullvad-daemon 2> /dev/null || ! systemctl is-active --quiet mullvad-daemon 2> /dev/null; then
