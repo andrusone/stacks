@@ -103,6 +103,10 @@ if command -v systemd-analyze >/dev/null 2>&1; then
   fi
 fi
 
+# (5b) ST475: a token file whose folder does not exist yet (a host with no /etc/stacks) is created, with its folder.
+MON_TOKEN_FILE="$T/nofolder/etc/tokens.env" step apply > /dev/null || fail "apply failed when the token file's folder is missing"
+[ "$(stat -c %a "$T/nofolder/etc/tokens.env")" = 600 ] || fail "token file in a new folder is not mode 600"
+
 # (6) With MON_SUDO empty no root command went through sudo.
 [ ! -e "$T/sudo-calls" ] || fail "step called sudo with MON_SUDO empty: $(cat "$T/sudo-calls")"
 
