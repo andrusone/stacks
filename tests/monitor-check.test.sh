@@ -17,6 +17,8 @@ printf '#!/bin/sh\n' > "$MON_ROOT/v5.38.0/gatus" && chmod +x "$MON_ROOT/v5.38.0/
 ln -s "$MON_ROOT/v5.38.0" "$MON_ROOT/current"
 # 30-config's chown to monitor needs root; a stub stands in here, since MON_SUDO is empty.
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/chown" && chmod +x "$T/bin/chown"
+# 30-config restarts gatus after a changed config.yaml; a stub keeps that off the real systemd.
+printf '#!/bin/sh\nexit 0\n' > "$T/bin/systemctl" && chmod +x "$T/bin/systemctl"
 bash "$M/install.d/30-config" apply > /dev/null
 
 # The stubs fail only for the part a case breaks: a marker file in STUB_DIR says what to break.
@@ -25,6 +27,7 @@ cat > "$T/bin/systemctl" <<'STUB'
 case "$1" in
   is-enabled) [ ! -f "$STUB_DIR/not-enabled" ] ;;
   is-active) [ ! -f "$STUB_DIR/inactive" ] ;;
+  restart) ;;
   *) echo "stub: unexpected systemctl $*" >&2; exit 1 ;;
 esac
 STUB
