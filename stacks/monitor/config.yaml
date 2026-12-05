@@ -1,5 +1,6 @@
-# Owner's Gatus configuration, version 3 (2026-12-04, ST474): Forgejo suites removed; the four Omada suites are one
-# suite, Omada network, with each name prefixed by its device; the Gatus suite probes its own loopback address.
+# Owner's Gatus configuration, version 4 (2026-12-05, ST483): the two core DNS suites are one suite, Network Core Services, with each
+# node's NTP port. Version 3 (ST474): Forgejo suites removed; the four Omada suites are one suite, Omada network, with each name
+# prefixed by its device; the Gatus suite probes its own loopback address.
 # Gatus keys an endpoint as group + name, so every endpoint name must be unique within its group
 # (PRO001 H1: the first sample panicked on "Ping" in two suites of one group). Keep names device-specific.
 # Gatus needs a separate `storage:` file beside this one to keep history across restarts (PRO001 H6).
@@ -58,11 +59,13 @@ suites:
         url: http://127.0.0.1:8080/health
         conditions: ['[STATUS] == 200', '[BODY] == UP']
 
-  - name: vpnx01 - DNS and time
+  # ST483 (OC21 row 2026-12-05): one suite for both core nodes. Each node's chrony check is its NTP port (a UDP socket, no secret,
+  # no push); `check-core.sh` is the proof of synchronisation. Every endpoint is always-run, so one dead node does not hide the other.
+  - name: Network Core Services
     group: Core services
     interval: 1m
     endpoints:
-      - {name: ns1 Unbound TCP fallback, url: 'tcp://10.10.20.21:53', conditions: *up}
+      - {name: ns1 Unbound TCP fallback, url: 'tcp://10.10.20.21:53', always-run: true, conditions: *up}
       - name: ns1 Unbound public lookup
         url: '10.10.20.21'
         always-run: true
@@ -73,12 +76,8 @@ suites:
         always-run: true
         dns: {query-name: mpno01.core.andrusonline.com, query-type: A}
         conditions: ['[DNS_RCODE] == NOERROR', '[BODY] == 10.10.8.1']
-
-  - name: vpnx02 - DNS and time
-    group: Core services
-    interval: 1m
-    endpoints:
-      - {name: ns2 Unbound TCP fallback, url: 'tcp://10.10.20.24:53', conditions: *up}
+      - {name: ns1 NTP listener, url: 'udp://10.10.20.21:123', always-run: true, conditions: *up}
+      - {name: ns2 Unbound TCP fallback, url: 'tcp://10.10.20.24:53', always-run: true, conditions: *up}
       - name: ns2 Unbound public lookup
         url: '10.10.20.24'
         always-run: true
@@ -89,6 +88,7 @@ suites:
         always-run: true
         dns: {query-name: mpno01.core.andrusonline.com, query-type: A}
         conditions: ['[DNS_RCODE] == NOERROR', '[BODY] == 10.10.8.1']
+      - {name: ns2 NTP listener, url: 'udp://10.10.20.24:123', always-run: true, conditions: *up}
 
   - name: Plex and media storage
     group: Applications
@@ -123,10 +123,3 @@ suites:
         always-run: true
         conditions: *arr
       # Check Mullvad egress from qBittorrent's network context.
-
-# ST475 (OC21 item 5): chrony on each core node. These are external endpoints, not suites: the node's core-chrony-push timer pushes every minute,
-# and an endpoint with no push for 5 minutes is red. Gatus expands ${VAR} from the monitor's environment and refuses an empty token, so gatus.service
-# must have both variables before this file is copied to the VM.
-external-endpoints:
-  - {name: vpnx01 chrony sync, group: Core services, token: '${MON_CHRONY_TOKEN_VPNX01}', heartbeat: {interval: 5m}}
-  - {name: vpnx02 chrony sync, group: Core services, token: '${MON_CHRONY_TOKEN_VPNX02}', heartbeat: {interval: 5m}}

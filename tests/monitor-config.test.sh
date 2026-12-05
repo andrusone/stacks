@@ -17,8 +17,8 @@ printf '%s\n' '#!/usr/bin/env bash' 'echo "chown $*" >> "$STUB_LOG"' > "$S/chown
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-# (1) The copy is the owner's file as of 2026-12-04 (ST474 version 3, then ST475's two chrony external endpoints; the prototype is PRO001's file, see SPEC-monitor.md).
-want_hash='36e3773be431f01371f986fc6713bb90b1f58192894989a28b4510af7cf6cda2'
+# (1) The copy is the owner's file as of 2026-12-05 (ST483 version 4; the prototype is PRO001's file, see SPEC-monitor.md).
+want_hash='3e350d943e1a8116100c6f265ed5a8ee1f5d6850fbc3fe51c5245e7fc2d4ed24'
 [ "$(sha256sum "$M/config.yaml" | cut -d' ' -f1)" = "$want_hash" ] || fail "config.yaml hash differs from the owner's file"
 
 # (1a) ST474: no Forgejo suite; one Omada network suite holding every old Omada address; the Gatus probe is loopback;
@@ -42,19 +42,22 @@ suites="$(grep -c '^  - name: ' "$CFG")"
 for a in $(grep -oE '(: |, )[*][a-z]+' "$CFG" | sed -E 's/^(: |, )[*]//' | sort -u); do
   grep -Fq "&$a " "$CFG" || fail "alias *$a is used but not defined"
 done
-# (1b) ST475: chrony is two external endpoints (not suites), one per core node, group Core services, pushed by core-chrony-push with a
-# 5-minute heartbeat, and each token is an environment reference (never a literal in git).
-[ "$(grep -c '^external-endpoints:$' "$CFG")" = 1 ] || fail "want exactly one external-endpoints section"
-ext="$(awk '/^external-endpoints:/{on = 1; next} /^[^ #]/{on = 0} on' "$CFG")"
-[ "$(printf '%s\n' "$ext" | grep -c 'group: Core services')" = 2 ] || fail "want two Core services external endpoints"
-for pair in vpnx01:VPNX01 vpnx02:VPNX02; do
-  n="${pair%%:*}"; v="${pair##*:}"
-  want="  - {name: $n chrony sync, group: Core services, token: '\${MON_CHRONY_TOKEN_$v}', heartbeat: {interval: 5m}}"
-  printf '%s\n' "$ext" | grep -Fxq "$want" || fail "no $n chrony sync external endpoint with its token variable and a 5m heartbeat"
+# (1b) ST483: the core DNS suites are one suite, Network Core Services, group Core services, holding both nodes' DNS checks and a
+# udp://<node>:123 NTP endpoint for each node, all always-run. No external endpoints (no push, no token) remain.
+[ "$(grep -c '^  - name: Network Core Services$' "$CFG")" = 1 ] || fail "want exactly one Network Core Services suite"
+core="$(awk '/^  - name: /{on = ($0 == "  - name: Network Core Services")} on' "$CFG")"
+printf '%s\n' "$core" | grep -Fxq '    group: Core services' || fail "Network Core Services is not in group Core services"
+! grep -q '^  - name: vpnx0' "$CFG" || fail "a vpnx suite is still in config.yaml"
+for pair in ns1:10.10.20.21 ns2:10.10.20.24; do
+  n="${pair%%:*}"; ip="${pair##*:}"
+  printf '%s\n' "$core" | grep -Fq "name: $n NTP listener, url: 'udp://$ip:123', always-run: true" || fail "no $n NTP listener udp://$ip:123 always-run in the core suite"
+  printf '%s\n' "$core" | grep -Fq "url: 'tcp://$ip:53'" || fail "no $n TCP 53 endpoint in the core suite"
+  printf '%s\n' "$core" | grep -Fq "url: '$ip'" || fail "no $n DNS endpoints in the core suite"
 done
-[ "$(printf '%s\n' "$ext" | grep -c '^  - {')" = 2 ] || fail "external-endpoints holds more than the two chrony endpoints"
+[ "$(printf '%s\n' "$core" | grep -c 'always-run: true')" = "$(printf '%s\n' "$core" | grep -c '      - ')" ] || fail "an endpoint in Network Core Services is not always-run"
+! grep -q '^external-endpoints:' "$CFG" || fail "config.yaml still has an external-endpoints section (ST475 push design)"
 
-echo "ok config structure: no Forgejo, one Omada network suite, loopback Gatus, unique names, aliases defined, chrony external endpoints"
+echo "ok config structure: no Forgejo, one Omada network suite, loopback Gatus, unique names, aliases defined, one Network Core Services suite with NTP udp endpoints"
 
 # (2) plan on an empty folder: two files would be written, nothing is.
 out="$(bash "$STEP" plan)"

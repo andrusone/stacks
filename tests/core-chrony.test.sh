@@ -18,7 +18,6 @@ export CORE_SUDO="" CORE_ROOT="$T/root" CORE_ENV="$T/core.env" STUB_CALLS="$T/ca
 export PATH="$T/bin:$PATH"
 mkdir -p "$T/bin" "$CORE_ROOT" "$STUB_STATE"
 printf '%s\n' '^* ntp.example.net 2 6 377 12 +1ms[+1ms] +/- 5ms' > "$STUB_STATE/sources"
-printf 'Leap status     : Normal\nReference ID    : C0A80101 (192.168.1.1)\n' > "$STUB_STATE/tracking"
 cat > "$T/bin/systemctl" <<'STUB'
 #!/usr/bin/env bash
 echo "systemctl $*" >> "$STUB_CALLS"
@@ -27,18 +26,11 @@ case "$*" in
   "is-active --quiet chrony") [ -e "$STUB_STATE/active" ] ;;
   "enable chrony") touch "$STUB_STATE/enabled" ;;
   "start chrony" | "restart chrony") touch "$STUB_STATE/active" ;;
-  "is-enabled --quiet core-chrony-push.timer") [ -e "$STUB_STATE/timer_enabled" ] ;;
-  "is-active --quiet core-chrony-push.timer") [ -e "$STUB_STATE/timer_active" ] ;;
-  "enable --now core-chrony-push.timer") touch "$STUB_STATE/timer_enabled" "$STUB_STATE/timer_active" ;;
 esac
 STUB
-# chronyc: `tracking` prints $STUB_STATE/tracking (ST475); anything else prints the sources.
 # shellcheck disable=SC2016 # the $STUB_STATE is stub text, read when chronyc runs
-printf '%s\n' '#!/usr/bin/env bash' 'if [ "${1:-}" = tracking ]; then cat "$STUB_STATE/tracking"; else cat "$STUB_STATE/sources"; fi' > "$T/bin/chronyc"
-# curl (ST475): logs its arguments, keeps what it reads on stdin (the token header), and fails when $STUB_STATE/curl_fail exists.
-# shellcheck disable=SC2016 # stub text, run later
-printf '%s\n' '#!/usr/bin/env bash' 'echo "$*" >> "$STUB_STATE/curl_args"' 'cat >> "$STUB_STATE/curl_stdin"' '[ ! -e "$STUB_STATE/curl_fail" ]' > "$T/bin/curl"
-chmod +x "$T/bin/systemctl" "$T/bin/chronyc" "$T/bin/curl"
+printf '%s\n' '#!/usr/bin/env bash' 'cat "$STUB_STATE/sources"' > "$T/bin/chronyc"
+chmod +x "$T/bin/systemctl" "$T/bin/chronyc"
 conf="$CORE_ROOT/etc/chrony/conf.d/core.conf"
 
 set_lan() { printf 'CORE_ROLE=primary\nCORE_LAN=%s\n' "$1" > "$CORE_ENV"; }
@@ -118,75 +110,6 @@ printf '%s\n' '^+ ntp.example.net 2 6 377 12 +1ms[+1ms] +/- 5ms' > "$STUB_STATE/
 printf 'allow 192.0.2.128/25\npool ntp.ubuntu.com iburst maxsources 4\n' > "$conf"
 [ "$(bash "$STEP" apply | tail -n 1)" = "changes: 1" ] || fail "apply with the old pool line did not end changes: 1"
 [ "$(cat "$conf")" = 'allow 192.0.2.128/25' ] || fail "the old pool line was not removed"
-
-# (11) ST475: with CORE_MONITOR_URL set, plan says write the script and two units and enable the timer (four changes); apply writes them,
-# reloads systemd and enables the timer; a rerun changes nothing and calls no systemd change.
-# SENTINEL is a made-up value the push must never print or pass in argv; it is not a credential.
-SENTINEL="sentinel-$$"
-PUSH="$CORE_ROOT/usr/local/sbin/core-chrony-push"
-UNITS="$CORE_ROOT/etc/systemd/system"
-set_lan "192.0.2.128/25"
-printf 'CORE_MONITOR_URL=http://192.0.2.9:8080\nCORE_PUSH_KEY=core-services_vpnx01-chrony-sync\nCORE_PUSH_TOKEN_FILE=%s\n' "$T/push.token" >> "$CORE_ENV"
-rm -f "$STUB_STATE/timer_enabled" "$STUB_STATE/timer_active"
-[ "$(bash "$STEP" plan | tail -n 1)" = "changes: 4" ] || fail "plan with a monitor URL did not end changes: 4"
-[ ! -e "$PUSH" ] || fail "plan wrote the push script"
-: > "$STUB_CALLS"
-[ "$(bash "$STEP" apply | tail -n 1)" = "changes: 4" ] || fail "apply with a monitor URL did not end changes: 4"
-[ "$(stat -c %a "$PUSH")" = 755 ] || fail "the push script is not mode 755"
-has "$UNITS/core-chrony-push.service" "EnvironmentFile=$CORE_ENV"
-has "$UNITS/core-chrony-push.timer" "OnUnitActiveSec=60s"
-has "$STUB_CALLS" 'systemctl daemon-reload'
-has "$STUB_CALLS" 'systemctl enable --now core-chrony-push.timer'
-[ -e "$STUB_STATE/timer_enabled" ] && [ -e "$STUB_STATE/timer_active" ] || fail "the push timer is not enabled and active"
-: > "$STUB_CALLS"
-[ "$(bash "$STEP" apply | tail -n 1)" = "changes: 0" ] || fail "rerun with a monitor URL did not end changes: 0"
-grep -Eq 'daemon-reload|systemctl (enable|start|restart)' "$STUB_CALLS" && fail "a rerun changed systemd"
-
-# (12) ST475: the push reads the token from its file and gives it to curl on stdin, never in argv or output. Synchronised sends success=true;
-# no source sends success=false with a reason; a curl failure makes the script fail, so the unit shows it.
-set -a
-# shellcheck disable=SC1090 # the env file is the test's own, written above
-. "$CORE_ENV"
-set +a
-printf '%s\n' "$SENTINEL" > "$T/push.token"; chmod 600 "$T/push.token"
-rm -f "$STUB_STATE/curl_args" "$STUB_STATE/curl_stdin"
-out="$(bash "$PUSH" 2>&1)" || fail "push failed when synchronised: $out"
-[ -z "$out" ] || fail "push printed output when synchronised: $out"
-has "$STUB_STATE/curl_args" "-fsS -K - -X POST -o /dev/null http://192.0.2.9:8080/api/v1/endpoints/core-services_vpnx01-chrony-sync/external?success=true"
-has "$STUB_STATE/curl_stdin" "header = \"Authorization: Bearer $SENTINEL\""
-! grep -Fq "$SENTINEL" "$STUB_STATE/curl_args" || fail "the token was in curl's arguments"
-printf 'Leap status     : Not synchronised\nReference ID    : 00000000 ()\n' > "$STUB_STATE/tracking"
-rm -f "$STUB_STATE/curl_args"
-bash "$PUSH" > /dev/null 2>&1 || fail "push failed when not synchronised"
-has "$STUB_STATE/curl_args" "-fsS -K - -X POST -o /dev/null http://192.0.2.9:8080/api/v1/endpoints/core-services_vpnx01-chrony-sync/external?success=false&error=chrony-not-synchronised"
-printf 'Leap status     : Normal\nReference ID    : C0A80101 (192.168.1.1)\n' > "$STUB_STATE/tracking"
-touch "$STUB_STATE/curl_fail"
-if bash "$PUSH" > /dev/null 2>&1; then fail "a failed push exited 0"; fi
-rm -f "$STUB_STATE/curl_fail"
-
-# (13) ST475: a token file that is not mode 600 is refused with one line that does not show the token, and nothing is sent.
-chmod 644 "$T/push.token"
-rm -f "$STUB_STATE/curl_args"
-if bash "$PUSH" > /dev/null 2> "$T/err"; then fail "push accepted a token file that is not mode 600"; fi
-[ "$(wc -l < "$T/err")" -eq 1 ] || fail "a bad token file did not give one line"
-! grep -Fq "$SENTINEL" "$T/err" || fail "the refusal showed the token"
-[ ! -e "$STUB_STATE/curl_args" ] || fail "a bad token file still sent a push"
-chmod 600 "$T/push.token"
-
-# (14) ST475: check 45-chrony reports a push timer that is off, then a token file that is not mode 600; it passes with both right.
-CHECK="$ROOT/stacks/core/check.d/45-chrony"
-rm -f "$STUB_STATE/timer_enabled" "$STUB_STATE/timer_active"
-out="$(CORE_CHECK_WAIT=0 bash "$CHECK" 2>&1)" && fail "check passed with the push timer off"
-case "$out" in *"push timer is not enabled and active"*) ;; *) fail "check did not name the push timer: $out" ;; esac
-touch "$STUB_STATE/timer_enabled" "$STUB_STATE/timer_active"
-chmod 644 "$T/push.token"
-out="$(CORE_CHECK_WAIT=0 bash "$CHECK" 2>&1)" && fail "check passed with a token file that is not mode 600"
-case "$out" in *"not mode 600"*) ;; *) fail "check did not name the token file: $out" ;; esac
-chmod 600 "$T/push.token"
-[ -z "$(CORE_CHECK_WAIT=0 bash "$CHECK" 2>&1)" ] || fail "check did not pass with the timer and token right"
-# (15) ST475: a quoted CORE_PUSH_TOKEN_FILE is read without its quotes (as 40-chrony reads CORE_MONITOR_URL): the check passes on the mode-600 file.
-printf '%s\n' "CORE_PUSH_TOKEN_FILE=\"$T/push.token\"" >> "$CORE_ENV"
-[ -z "$(CORE_CHECK_WAIT=0 bash "$CHECK" 2>&1)" ] || fail "check did not strip the quotes from CORE_PUSH_TOKEN_FILE"
 
 [ "$(wc -l < "$STEP")" -le 120 ] || fail "40-chrony is over 120 lines"
 
