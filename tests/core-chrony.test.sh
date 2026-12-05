@@ -111,6 +111,20 @@ printf 'allow 192.0.2.128/25\npool ntp.ubuntu.com iburst maxsources 4\n' > "$con
 [ "$(bash "$STEP" apply | tail -n 1)" = "changes: 1" ] || fail "apply with the old pool line did not end changes: 1"
 [ "$(cat "$conf")" = 'allow 192.0.2.128/25' ] || fail "the old pool line was not removed"
 
+# (11) ST485: the ST475 push timer, its service and token file are removed when present, one counted change each; absent, nothing is printed.
+[ "$(bash "$STEP" apply)" = "changes: 0" ] || fail "with no push units, apply printed or changed something"
+push_units="$CORE_ROOT/etc/systemd/system"
+mkdir -p "$push_units" "$CORE_ROOT/etc/stacks"
+touch "$push_units/core-chrony-push.timer" "$push_units/core-chrony-push.service" "$CORE_ROOT/etc/stacks/core-push.token"
+[ "$(bash "$STEP" plan)" = "$(printf 'would: disable and remove core-chrony-push.timer\nwould: remove core-chrony-push.service\nwould: remove the push token file\nchanges: 3')" ] || fail "plan with the push units is wrong"
+[ -e "$push_units/core-chrony-push.timer" ] || fail "plan removed the timer"
+: > "$STUB_CALLS"
+[ "$(bash "$STEP" apply)" = "$(printf 'done: disable and remove core-chrony-push.timer\ndone: remove core-chrony-push.service\ndone: remove the push token file\nchanges: 3')" ] || fail "apply with the push units is wrong"
+[ ! -e "$push_units/core-chrony-push.timer" ] && [ ! -e "$push_units/core-chrony-push.service" ] && [ ! -e "$CORE_ROOT/etc/stacks/core-push.token" ] || fail "the push units were not removed"
+has "$STUB_CALLS" 'systemctl disable --now core-chrony-push.timer'
+has "$STUB_CALLS" 'systemctl daemon-reload'
+[ "$(bash "$STEP" apply | tail -n 1)" = "changes: 0" ] || fail "rerun after the push units were removed did not end changes: 0"
+
 [ "$(wc -l < "$STEP")" -le 120 ] || fail "40-chrony is over 120 lines"
 
 echo "ok: core-chrony.test"
