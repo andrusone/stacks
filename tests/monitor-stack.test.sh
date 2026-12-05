@@ -11,7 +11,7 @@ trap 'rm -rf "$T"' EXIT
 export MON_ROOT="$T/opt" MON_SUDO="" MON_CONFIG_DIR="$T/config"
 mkdir -p "$MON_ROOT/v5.38.0" && printf '#!/bin/sh\n' > "$MON_ROOT/v5.38.0/gatus" && chmod +x "$MON_ROOT/v5.38.0/gatus" && ln -s "$MON_ROOT/v5.38.0" "$MON_ROOT/current"
 # The unit step writes into a temp folder and its systemctl is a stub that succeeds, so no test writes under /etc or enables a real unit.
-export STK_UNIT_DIR="$T/units" MON_TOKEN_FILE="$T/monitor-tokens.env" PATH="$T/bin:$PATH"
+export STK_UNIT_DIR="$T/units" PATH="$T/bin:$PATH"
 mkdir -p "$STK_UNIT_DIR" "$T/bin" && printf '#!/bin/sh\nexit 0\n' > "$T/bin/systemctl" && chmod +x "$T/bin/systemctl"
 # 30-config runs chown monitor:monitor as root; here MON_SUDO is empty, so a chown stub stands in (this user cannot chown to monitor).
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/chown" && chmod +x "$T/bin/chown"
