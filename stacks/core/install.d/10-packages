@@ -45,7 +45,7 @@ if [ "$n" -gt 0 ]; then
     if index_stale; then refresh_index; refreshed=yes; fi
     install_rc=0
     install_out="$(install_missing 2>&1)" || install_rc=$?
-    # A 404 from install means the index is stale after all: refresh it and retry once (ST473). A rerun with the packages present never gets here.
+    # A 404 from install means the index is stale after all: refresh it and retry once, but only when no refresh ran in this step (at most one update per step, ST473). A rerun with the packages present never gets here.
     if [ "$install_rc" -ne 0 ] && [ "$refreshed" = no ] && grep -q '404' <<< "$install_out"; then
       refresh_index
       install_rc=0

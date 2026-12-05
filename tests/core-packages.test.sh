@@ -38,7 +38,7 @@ if [ "$1" = update ]; then
 fi
 [ "$1" = install ] || { echo "stub: unexpected apt-get $*" >&2; exit 1; }
 # With a stale index (no update before) install fails as it does on a snapshot-reverted VM: 404 Not Found.
-if [ ! -f "$STUB_DIR/updated" ]; then echo "E: Failed to fetch 404 Not Found" >&2; exit 100; fi
+if [ ! -f "$STUB_DIR/updated" ] || [ -f "$STUB_DIR/install_404" ]; then echo "E: Failed to fetch 404 Not Found" >&2; exit 100; fi
 if [ -f "$STUB_DIR/apt_fail" ]; then echo "E: stub failure" >&2; exit 100; fi
 shift
 for arg in "$@"; do
@@ -61,7 +61,7 @@ export PATH="$T/bin:$PATH"
 
 step() { bash "$STEP" "$@"; }
 # reset: no packages, no update yet, an empty index (stale). lists_fresh and lists_stale set the index's age.
-reset() { rm -f "$T/installed" "$T/apt_fail" "$T/update_fail" "$T/updated"; rm -rf "$CORE_APT_LISTS"; mkdir -p "$CORE_APT_LISTS"; : > "$T/calls"; }
+reset() { rm -f "$T/installed" "$T/apt_fail" "$T/update_fail" "$T/updated" "$T/install_404";rm -rf "$CORE_APT_LISTS"; mkdir -p "$CORE_APT_LISTS"; : > "$T/calls"; }
 lists_fresh() { rm -rf "$CORE_APT_LISTS"; mkdir -p "$CORE_APT_LISTS"; touch "$CORE_APT_LISTS/stub_Packages"; }
 lists_stale() { rm -rf "$CORE_APT_LISTS"; mkdir -p "$CORE_APT_LISTS"; touch -d '2 days ago' "$CORE_APT_LISTS/stub_Packages"; }
 set_installed() { : > "$T/installed"; for p in "$@"; do echo "$p" >> "$T/installed"; done; }
@@ -169,5 +169,15 @@ lists_fresh
 set_installed bind9 bind9-utils unbound chrony
 [ "$(step apply)" = "changes: 0" ] || fail "fresh index, none missing: apply did not end changes: 0"
 [ "$(apt_calls)" -eq 0 ] || fail "fresh index, none missing: ran apt-get"
+
+# (13) Index stale, so the step refreshes first; the install still gets a 404. No second update: one update, one install, exit 1, one error line.
+reset
+lists_stale
+set_installed
+touch "$T/install_404"
+if step apply > "$T/out" 2> "$T/err"; then fail "stale index: apply passed when install gave 404 after the refresh"; fi
+[ "$(update_calls)" -eq 1 ] && [ "$(apt_calls)" -eq 2 ] || fail "stale index: a 404 after the refresh ran a second update or a retry"
+! grep -q '^done:' "$T/out" || fail "stale index: apply printed done after the install failed"
+grep -q 'error: apt-get install failed' "$T/err" || fail "stale index: no install error line"
 
 echo "ok: core-packages.test"

@@ -14,7 +14,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # The base tools the steps use, linked from the host. Installer tools are left out on purpose.
 BIN="$T/bin"; mkdir -p "$BIN"
-for tool in bash sh env cat cut cmp cp mkdir mktemp rm grep sed awk tr head tail find sort stat date dirname basename id tee wc ls readlink realpath uname getent git sha256sum timeout touch chmod ln mv test true false paste sleep install xargs expr chown; do
+for tool in bash sh env cat cut cmp cp mkdir mktemp rm grep sed awk tr head tail find sort stat date dirname basename id tee wc ls readlink realpath uname getent git sha256sum timeout touch chmod ln mv test true false paste sleep install xargs expr chown tar gzip; do
   real="$(command -v "$tool" 2> /dev/null || true)"
   if [ -n "$real" ]; then ln -s "$real" "$BIN/$tool"; fi
 done
@@ -88,5 +88,119 @@ for stack in core plex qbt; do
   esac
   check_plan half-finished "$stack" "$half"
 done
+
+# (3) SI-FR-05 (ST473): the apply of 20-qbittorrent and 20-kometa refreshes the apt index by 10-packages' rule. Stub apt tools in their own
+# folder, first on PATH; the stub install gets 404 until an update ran (or the install_404 or apt_fail marker is set). Nothing real is installed.
+export APT_STATE="$T/apt-state"
+APT_BIN="$T/apt-bin"; mkdir -p "$APT_BIN"
+cat > "$APT_BIN/apt-get" <<'STUB'
+#!/usr/bin/env bash
+echo "apt-get $*" >> "$APT_STATE/calls"
+if [ "$1" = update ]; then touch "$APT_STATE/updated"; exit 0; fi
+[ -f "$APT_STATE/apt_fail" ] && { echo "E: stub failure" >&2; exit 100; }
+if [ ! -f "$APT_STATE/updated" ] || [ -f "$APT_STATE/install_404" ]; then echo "E: Failed to fetch 404 Not Found" >&2; exit 100; fi
+exit 0
+STUB
+cat > "$APT_BIN/dpkg-query" <<'STUB'
+#!/usr/bin/env bash
+if [ -f "$APT_STATE/pinned" ]; then printf '5.1.4-dmo1'; exit 0; fi
+exit 1
+STUB
+cat > "$APT_BIN/id" <<'STUB'
+#!/usr/bin/env bash
+echo "qbt nas"
+STUB
+cat > "$APT_BIN/curl" <<'STUB'
+#!/usr/bin/env bash
+cp "$APT_STATE/kometa.tar.gz" "$3"
+STUB
+for stub in getent chown chmod; do printf '#!/usr/bin/env bash\nexit 0\n' > "$APT_BIN/$stub"; done
+chmod +x "$APT_BIN"/*
+
+# apt_case fresh|stale [marker...]: a clean state. The index is fresh (written now) or stale (two days old); each marker is a flag file.
+apt_case() {
+  local age="$1"; shift
+  rm -rf "$APT_STATE" "$T/apt-lists"; mkdir -p "$APT_STATE" "$T/apt-lists"
+  if [ "$age" = fresh ]; then touch "$T/apt-lists/stub_Packages"; else touch -d '2 days ago' "$T/apt-lists/stub_Packages"; fi
+  for marker in "$@"; do touch "$APT_STATE/$marker"; done
+}
+apt_calls() { cat "$APT_STATE/calls" 2> /dev/null || true; }
+# apt_run FILE ENV...: one apply of a step with the stub tools first on PATH; sets rc, and keeps its output in apt-out and apt-err.
+apt_run() {
+  local file="$1"; shift
+  rc=0; env "$@" PATH="$APT_BIN:$BIN" bash "$file" apply > "$T/apt-out" 2> "$T/apt-err" || rc=$?
+}
+QBT_STEP="$ROOT/stacks/qbt/install.d/20-qbittorrent"
+PLEX_STEP="$ROOT/stacks/plex/install.d/20-kometa"
+QBT_ENV_ARGS=("QBT_ENV=$T/none.env" "QBT_ROOT=$T/qbt-root" "QBT_SUDO=" "QBT_APT_LISTS=$T/apt-lists")
+PLEX_ENV_ARGS=("PLEX_ENV=$T/none.env" "PLEX_ROOT=$T/plex-root" "PLEX_SUDO=" "PLEX_APT_LISTS=$T/apt-lists")
+
+# qbt: a stale index refreshes once before the install; the pinned package is one install.
+apt_case stale
+apt_run "$QBT_STEP" "${QBT_ENV_ARGS[@]}"
+[ "$rc" -eq 0 ] || { cat "$T/apt-err" >&2; fail "qbt apply with a stale index exited $rc"; }
+[ "$(apt_calls)" = "$(printf '%s\n' 'apt-get update' 'apt-get install -y qbittorrent-nox=5.1.4-dmo1')" ] \
+  || fail "qbt stale index: expected update then the pinned install, got: $(apt_calls | tr '\n' ' ')"
+echo "ok: qbt apply, stale index: update then install"
+
+# qbt: a fresh index tries the install first; the 404 refreshes once and the retry installs.
+apt_case fresh
+apt_run "$QBT_STEP" "${QBT_ENV_ARGS[@]}"
+[ "$rc" -eq 0 ] || { cat "$T/apt-err" >&2; fail "qbt apply with a fresh index exited $rc after a 404"; }
+[ "$(apt_calls)" = "$(printf '%s\n' 'apt-get install -y qbittorrent-nox=5.1.4-dmo1' 'apt-get update' 'apt-get install -y qbittorrent-nox=5.1.4-dmo1')" ] \
+  || fail "qbt fresh index: expected install, update, install, got: $(apt_calls | tr '\n' ' ')"
+echo "ok: qbt apply, fresh index: install, 404, update, retry"
+
+# qbt: a stale index, and the install still gets 404: one update, no retry, exit 1.
+apt_case stale install_404
+apt_run "$QBT_STEP" "${QBT_ENV_ARGS[@]}"
+[ "$rc" -eq 1 ] || fail "qbt 404 after a refresh did not exit 1 (rc $rc)"
+[ "$(apt_calls | grep -c '^apt-get update')" -eq 1 ] && [ "$(apt_calls | wc -l)" -eq 2 ] \
+  || fail "qbt 404 after a refresh did not stop after one update and one install"
+echo "ok: qbt apply, 404 after a refresh: no second update"
+
+# qbt: a fresh index and a non-404 failure: no update at all, one install, exit 1.
+apt_case fresh apt_fail
+apt_run "$QBT_STEP" "${QBT_ENV_ARGS[@]}"
+[ "$rc" -eq 1 ] && [ "$(apt_calls | wc -l)" -eq 1 ] && ! grep -q 'apt-get update' <<< "$(apt_calls)" \
+  || fail "qbt non-404 failure: expected one install and no update, exit 1 (rc $rc)"
+echo "ok: qbt apply, non-404 failure: one install, no update"
+
+# qbt: the pinned package is present: no apt-get at all.
+apt_case stale pinned
+apt_run "$QBT_STEP" "${QBT_ENV_ARGS[@]}"
+[ "$rc" -eq 0 ] && [ -z "$(apt_calls)" ] || fail "qbt rerun with the pinned package ran apt-get (rc $rc)"
+echo "ok: qbt apply, pinned package present: no apt-get"
+
+# kometa: the tarball and requirements.txt are the fixtures, so the pins match. Python3 is absent, so the step needs python3-venv
+# from apt first; the venv build then stops the step (exit 1), which is not what this checks: only the apt calls are.
+mkdir -p "$T/kometa-src/Kometa-2.4.8"; printf 'requests\n' > "$T/kometa-src/Kometa-2.4.8/requirements.txt"
+kometa_pins() {
+  tar -czf "$APT_STATE/kometa.tar.gz" -C "$T/kometa-src" Kometa-2.4.8
+  KOMETA_PINS=("PLEX_KOMETA_URL=https://example.invalid/kometa.tar.gz" \
+    "PLEX_KOMETA_SHA256=$(sha256sum "$APT_STATE/kometa.tar.gz" | cut -d' ' -f1)" \
+    "PLEX_KOMETA_REQ_SHA256=$(sha256sum "$T/kometa-src/Kometa-2.4.8/requirements.txt" | cut -d' ' -f1)")
+}
+kometa_case() { # kometa_case fresh|stale [marker...]: a clean state, then the fixtures
+  apt_case "$@"
+  kometa_pins
+}
+kometa_case stale
+apt_run "$PLEX_STEP" "${PLEX_ENV_ARGS[@]}" "${KOMETA_PINS[@]}"
+[ "$(apt_calls | head -n 2)" = "$(printf '%s\n' 'apt-get update' 'apt-get install -y python3-venv')" ] \
+  || fail "kometa stale index: expected update then python3-venv, got: $(apt_calls | tr '\n' ' ')"
+echo "ok: kometa apply, stale index: update then python3-venv"
+
+kometa_case fresh
+apt_run "$PLEX_STEP" "${PLEX_ENV_ARGS[@]}" "${KOMETA_PINS[@]}"
+[ "$(apt_calls | head -n 3)" = "$(printf '%s\n' 'apt-get install -y python3-venv' 'apt-get update' 'apt-get install -y python3-venv')" ] \
+  || fail "kometa fresh index: expected install, update, install, got: $(apt_calls | tr '\n' ' ')"
+echo "ok: kometa apply, fresh index: install, 404, update, retry"
+
+kometa_case fresh apt_fail
+apt_run "$PLEX_STEP" "${PLEX_ENV_ARGS[@]}" "${KOMETA_PINS[@]}"
+[ "$(apt_calls | wc -l)" -eq 1 ] && ! grep -q 'apt-get update' <<< "$(apt_calls)" && grep -q 'apt-get install python3-venv failed' "$T/apt-err" \
+  || fail "kometa non-404 failure: expected one install, no update, and its error line"
+echo "ok: kometa apply, non-404 failure: one install, no update"
 
 echo "ok: plan-from-empty.test"
