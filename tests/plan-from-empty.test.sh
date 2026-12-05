@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SI-FR-05 (ST473): every stack's install plan exits 0 and prints no error: line when the tools an earlier step installs are absent.
-# Two cases per stack (core, plex, qbt): an empty machine, and a half-finished apply (later files present, no packages).
+# Two cases per stack (core, plex, qbt, monitor): an empty machine, and a half-finished apply (later files present, no packages).
 # PATH holds only base system tools (no named, unbound, ufw, chronyc, dpkg-query, apt-get, systemctl, mullvad), and every root command is empty, so nothing real is touched.
 # shellcheck disable=SC2016
 set -euo pipefail
@@ -51,6 +51,7 @@ check_plan() {
     core) prefix=CORE ;;
     plex) prefix=PLEX ;;
     qbt) prefix=QBT ;;
+    monitor) prefix=MON ;;  # ST473: MON_SUDO empty (no sudo asked); monitor has no env file to name
   esac
   mkenv "$stack"
   out="$(env "${prefix}_ENV=$T/$stack.env" "${prefix}_ROOT=$root" "${prefix}_SUDO=" \
@@ -63,15 +64,16 @@ check_plan() {
 }
 
 # (1) An empty machine: no files under the root and no installed tools.
-for stack in core plex qbt; do
+for stack in core plex qbt monitor; do
   empty="$T/empty-$stack"; mkdir -p "$empty"
   check_plan empty "$stack" "$empty"
 done
 
 # (2) A half-finished apply: the later files exist, the packages do not.
-for stack in core plex qbt; do
+for stack in core plex qbt monitor; do
   half="$T/half-$stack"; mkdir -p "$half"
   case "$stack" in
+    monitor) ;;  # no step of monitor depends on an earlier stack's install: its half-finished case is its empty one
     core)
       mkdir -p "$half/svr/core/data/zone" "$half/etc/bind" "$half/etc/unbound/unbound.conf.d" "$half/etc/chrony/conf.d"
       cp "$T/src/db.core.andrusonline.com" "$half/svr/core/data/zone/db.core.andrusonline.com"
