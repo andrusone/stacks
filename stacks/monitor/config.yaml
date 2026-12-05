@@ -1,6 +1,5 @@
 # Owner's Gatus configuration, version 3 (2026-12-04, ST474): Forgejo suites removed; the four Omada suites are one
 # suite, Omada network, with each name prefixed by its device; the Gatus suite probes its own loopback address.
-# Owner's Gatus configuration, version 2 (2026-11-29). Replaces the first sample.
 # Gatus keys an endpoint as group + name, so every endpoint name must be unique within its group
 # (PRO001 H1: the first sample panicked on "Ping" in two suites of one group). Keep names device-specific.
 # Gatus needs a separate `storage:` file beside this one to keep history across restarts (PRO001 H6).

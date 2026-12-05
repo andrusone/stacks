@@ -18,7 +18,7 @@ printf '%s\n' '#!/usr/bin/env bash' 'echo "chown $*" >> "$STUB_LOG"' > "$S/chown
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # (1) The copy is the owner's file as of 2026-12-04 (ST474 version 3; the prototype is PRO001's file, see SPEC-monitor.md).
-want_hash='1b700aa0daced6a945fdd7d140325e9cea74819c3dcc21eab60bc1029534b0f2'
+want_hash='c5300a086d38318cfc123765b61571af0ef3a53973c98dfcef339e324d1621a9'
 [ "$(sha256sum "$M/config.yaml" | cut -d' ' -f1)" = "$want_hash" ] || fail "config.yaml hash differs from the owner's file"
 
 # (1a) ST474: no Forgejo suite; one Omada network suite holding every old Omada address; the Gatus probe is loopback;
