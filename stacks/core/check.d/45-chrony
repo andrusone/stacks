@@ -15,3 +15,14 @@ until grep -Eq '^\^[*+-]' <<< "$(chronyc sources 2> /dev/null || true)"; do
   i=$((i + 1))
   sleep 5
 done
+
+# ST475: with CORE_MONITOR_URL set, the push timer is enabled and active and its token file is mode 600 (the token is never read here).
+env_file="${CORE_ENV:-/etc/stacks/core.env}"
+if grep -q '^CORE_MONITOR_URL=.' "$env_file" 2> /dev/null; then
+  tok="$(grep -h '^CORE_PUSH_TOKEN_FILE=' "$env_file" 2> /dev/null | tail -n 1 | cut -d= -f2- || true)"
+  if ! systemctl is-enabled --quiet core-chrony-push.timer || ! systemctl is-active --quiet core-chrony-push.timer; then
+    echo "not ok: the chrony push timer is not enabled and active: sudo systemctl enable --now core-chrony-push.timer"
+    exit 1
+  fi
+  [ "$(stat -c %a "${tok:-/etc/stacks/core-push.token}" 2> /dev/null)" = 600 ] || { echo "not ok: ${tok:-/etc/stacks/core-push.token} is missing or not mode 600"; exit 1; }
+fi
