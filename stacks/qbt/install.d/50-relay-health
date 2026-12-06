@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# QBT-FR-17 (ST419): the qbt stack's install step 50-relay-health. Usage: 50-relay-health plan|apply
+# Installs /usr/local/sbin/mullvad-health: the deployed ops/mullvad-health.sh, its relays read from /svr/qbt/config/relays.list and
+# its failover journal line "moved from <relay> to <relay>". Writes the list once from the deployed RELAYS, the two units when they
+# differ (daemon-reload after a write), and enables and starts the timer. One would: or done: line per change, then "changes: n".
+# QBT_ROOT (default empty) is the folder the paths sit under. Root commands go through QBT_SUDO (several words; empty means none).
+set -euo pipefail
+
+case "${1:-}" in
+  plan | apply) mode="$1" ;;
+  *) echo "error: 50-relay-health takes plan or apply" >&2; exit 1 ;;
+esac
+fail() { echo "error: $*" >&2; exit 1; }
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+ops="$here/ops/mullvad-health.sh"
+[ -f "$ops" ] || fail "no $ops to install from"
+root="${QBT_ROOT-}"
+bin="$root/usr/local/sbin/mullvad-health"
+list="$root/svr/qbt/config/relays.list"
+svc="$root/etc/systemd/system/mullvad-health.service"
+tmr="$root/etc/systemd/system/mullvad-health.timer"
+read -r -a sudo_words <<< "${QBT_SUDO-sudo}" || true
+root_run() { "${sudo_words[@]+"${sudo_words[@]}"}" "$@"; }
+# run ARGS: a root command that must work; its output is hidden and its failure is one line.
+run() { root_run "$@" > /dev/null 2>&1 || fail "could not run: $*"; }
+
+# relays: the deployed RELAYS, one hostname a line.
+relays() { sed -n '/^RELAYS=(/,/^)/p' "$ops" | sed -n 's/^[[:space:]]*"\([^"]*\)".*/\1/p'; }
+[ -n "$(relays)" ] || fail "no RELAYS in $ops"
+
+# script_text: the deployed script with its RELAYS block read from the list file, its lock path overridable for tests, and its
+# failover journal line naming both relays. Nothing else changes.
+# shellcheck disable=SC2016  # the installed script expands these, not this step
+read_list='RELAYS=()
+while IFS= read -r relay; do [[ -n "$relay" ]] && RELAYS+=("$relay"); done < "${MULLVAD_HEALTH_RELAYS:-/svr/qbt/config/relays.list}"'
+# shellcheck disable=SC2016  # the sed programs are literal text for the installed script
+script_text() {
+  awk -v repl="$read_list" '
+    /^RELAYS=\(/ { print repl; skip = 1; next }
+    skip { if ($0 ~ /^\)/) skip = 0; next }
+    { print }
+  ' "$ops" | sed \
+    -e 's|^LOCK_FILE="/run/mullvad-health.lock"$|LOCK_FILE="${MULLVAD_HEALTH_LOCK_FILE:-/run/mullvad-health.lock}"|' \
+    -e 's|"FAILOVER: successful using ${ACTUAL_RELAY}\."|"FAILOVER: moved from ${CURRENT_RELAY:-none} to ${ACTUAL_RELAY}."|'
+}
+service_text() { cat << 'EOF'
+[Unit]
+Description=Check the Mullvad tunnel and move to the next relay when it fails
+Requires=mullvad-daemon.service
+After=mullvad-daemon.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/mullvad-health
+EOF
+}
+timer_text() { cat << 'EOF'
+[Unit]
+Description=Run the Mullvad tunnel health check every five minutes
+
+[Timer]
+OnBootSec=10s
+OnUnitActiveSec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+}
+
+n=0
+act() { # TEXT CMD...: one change; plan prints would:, apply runs CMD and prints done:
+  n=$((n + 1))
+  if [ "$mode" = plan ]; then echo "would: $1"; return 0; fi
+  run "${@:2}"; echo "done: $1"
+}
+
+# 1. The script: written when it differs from the deployed one.
+if ! script_text | cmp -s - "$bin" 2> /dev/null; then
+  n=$((n + 1))
+  if [ "$mode" = plan ]; then echo "would: write $bin"; else
+    run mkdir -p "$(dirname "$bin")"
+    script_text | root_run tee "$bin" > /dev/null || fail "could not write $bin"
+    run chmod 0755 "$bin"; echo "done: write $bin"
+  fi
+fi
+
+# 2. The relay list: written once from the deployed RELAYS; never overwritten.
+if [ ! -e "$list" ]; then
+  n=$((n + 1))
+  if [ "$mode" = plan ]; then echo "would: write $list from the deployed RELAYS"; else
+    run mkdir -p "$(dirname "$list")"
+    relays | root_run tee "$list" > /dev/null || fail "could not write $list"
+    echo "done: write $list from the deployed RELAYS"
+  fi
+fi
+
+# 3. The units: written when they differ, one daemon-reload after any write.
+if ! service_text | cmp -s - "$svc" 2> /dev/null || ! timer_text | cmp -s - "$tmr" 2> /dev/null; then
+  n=$((n + 1))
+  if [ "$mode" = plan ]; then echo "would: write $svc and $tmr, daemon-reload"; else
+    run mkdir -p "$(dirname "$svc")"
+    service_text | root_run tee "$svc" > /dev/null || fail "could not write $svc"
+    timer_text | root_run tee "$tmr" > /dev/null || fail "could not write $tmr"
+    run systemctl daemon-reload; echo "done: write $svc and $tmr, daemon-reload"
+  fi
+fi
+
+# 4. The timer: enabled, then started when not active.
+if ! systemctl is-enabled --quiet mullvad-health.timer 2> /dev/null; then act "enable mullvad-health.timer" systemctl enable mullvad-health.timer; fi
+if ! systemctl is-active --quiet mullvad-health.timer 2> /dev/null; then act "start mullvad-health.timer" systemctl start mullvad-health.timer; fi
+
+echo "changes: $n"
