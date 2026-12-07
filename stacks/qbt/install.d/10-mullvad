@@ -1,19 +1,12 @@
 #!/usr/bin/env bash
-# QBT-FR-12 (ST414): the qbt stack's install step 10-mullvad. Usage: 10-mullvad plan|apply
-# Saves Mullvad's key (refused unless its primary fingerprint is the published one), writes the apt source and runs apt-get update,
-# installs mullvad-vpn at 2026.5, enables and starts mullvad-daemon, logs in with MULLVAD_ACCOUNT when logged out, and sets
-# auto-connect on, lockdown-mode on and lan allow when they differ. Prints one would: or done: line per change and ends "changes: n".
-# QBT_MULLVAD_KEY_URL, MULLVAD_ACCOUNT and the rest are read from QBT_ENV (default /etc/stacks/qbt.env; quotes, spaces and a
-# trailing CR stripped; never sourced). The account number goes to mullvad on stdin only: never on a command line, in output or in a file.
-# QBT_ROOT (default empty) is the folder the key and source list sit under, so tests use a temp folder. Root commands go through
-# QBT_SUDO (default sudo; several words allowed; empty means none). A failure prints one line and exits 1.
+# QBT-FR-12 (ST414), QBT-FR-14 (ST525): the qbt stack's install step 10-mullvad. Usage: 10-mullvad plan|apply
+# Saves Mullvad's key (its primary fingerprint must be the published one), writes the apt source, installs mullvad-vpn at 2026.5, enables
+# mullvad-daemon, logs in with MULLVAD_ACCOUNT when logged out, sets auto-connect, lockdown-mode and lan allow, then connects and waits for Connected.
+# Prints one would: or done: line per change and ends "changes: n". QBT_ENV is read, never sourced; the account goes to mullvad on stdin only.
+# QBT_ROOT, QBT_SUDO (default sudo) and QBT_MULLVAD_WAIT (default 60 s) let tests run in a temp folder. A failure prints one line and exits 1.
 set -euo pipefail
 
-case "${1:-}" in
-  plan | apply) mode="$1" ;;
-  *) echo "error: 10-mullvad takes plan or apply" >&2; exit 1 ;;
-esac
-
+case "${1:-}" in plan | apply) mode="$1" ;; *) echo "error: 10-mullvad takes plan or apply" >&2; exit 1 ;; esac
 fail() { echo "error: $*" >&2; exit 1; }
 
 PIN_VERSION="2026.5"
@@ -116,5 +109,12 @@ setting() {
 setting auto-connect on
 setting lockdown-mode on
 setting lan allow
+
+# 7. The tunnel (QBT-FR-14, ST525): when status is not Connected, connect and wait for Connected, at most QBT_MULLVAD_WAIT s (default 60).
+tunnel_up() { [ "$(q status | awk 'NR == 1 { print $1 }')" = Connected ]; }
+if ! tunnel_up; then n=$((n + 1)); if [ "$mode" = plan ]; then echo "would: mullvad connect, wait for Connected"; else
+  run mullvad connect; waited=0
+  while ! tunnel_up; do [ "$waited" -lt "${QBT_MULLVAD_WAIT-60}" ] || fail "Mullvad did not reach Connected in time"; sleep 1; waited=$((waited + 1)); done
+  echo "done: mullvad connect, Connected"; fi; fi
 
 echo "changes: $n"

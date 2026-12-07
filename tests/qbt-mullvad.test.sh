@@ -63,6 +63,8 @@ case "$1" in
     else cat > "$STUB_DIR/login_seen"; touch "$STUB_DIR/loggedin"; fi ;;
   auto-connect | lockdown-mode | lan)
     if [ "$2" = get ]; then echo "Setting: $(cat "$STUB_DIR/$1")"; else echo "$3" > "$STUB_DIR/$1"; fi ;;
+  status) if [ -f "$STUB_DIR/connected" ]; then echo "Connected to test relay"; else echo "Disconnected"; fi ;;
+  connect) [ -f "$STUB_DIR/never_connect" ] || touch "$STUB_DIR/connected" ;;
   *) echo "stub: unexpected mullvad $*" >&2; exit 1 ;;
 esac
 STUB
@@ -71,12 +73,12 @@ chmod +x "$T/bin"/*
 step() { bash "$STEP" "$@"; }
 # reset: a clean host: no key, no list, no package, no daemon, logged out, every setting wrong.
 reset() {
-  rm -rf "$T/root" "$T/enabled" "$T/active" "$T/version" "$T/loggedin" "$T/login_seen" "$T/curl" "$T/calls" "$T/auto-connect" "$T/lockdown-mode" "$T/lan"
+  rm -rf "$T/root" "$T/enabled" "$T/active" "$T/version" "$T/loggedin" "$T/login_seen" "$T/curl" "$T/calls" "$T/auto-connect" "$T/lockdown-mode" "$T/lan" "$T/connected" "$T/never_connect"
   echo "$FPR" > "$T/fpr"; printf 'off\n' > "$T/auto-connect"; printf 'off\n' > "$T/lockdown-mode"; printf 'block\n' > "$T/lan"; : > "$T/calls"
 }
 # acts: the root commands that changed something (queries and install's own temp-file call are left out).
-acts() { grep -v -e ' get$' -e '^install ' "$T/calls" || true; }
-MANY="changes: 8"
+acts() { grep -v -e ' get$' -e ' status$' -e '^install ' "$T/calls" || true; }
+MANY="changes: 9"
 # (1) Executable, small, shellcheck-clean, and rejects a bad or missing argument.
 if ! { [ -x "$STEP" ] && [ "$(wc -l < "$STEP")" -le 120 ] && shellcheck "$STEP"; }; then fail "10-mullvad: not executable, over 120 lines, or not shellcheck-clean"; fi
 if step bogus > /dev/null 2>&1 || step > /dev/null 2>&1; then fail "accepted a bad or missing argument"; fi
@@ -85,7 +87,8 @@ if step bogus > /dev/null 2>&1 || step > /dev/null 2>&1; then fail "accepted a b
 reset
 [ "$(step plan)" = "$(printf '%s\n' "would: save the Mullvad key to $KEY" "would: write $LIST, then apt-get update" \
   'would: install mullvad-vpn 2026.5' 'would: enable and start mullvad-daemon' "would: log in to the Mullvad account from $QBT_ENV" \
-  'would: mullvad auto-connect set on' 'would: mullvad lockdown-mode set on' 'would: mullvad lan set allow' "$MANY")" ] || fail "plan from clean is wrong"
+  'would: mullvad auto-connect set on' 'would: mullvad lockdown-mode set on' 'would: mullvad lan set allow' \
+  'would: mullvad connect, wait for Connected' "$MANY")" ] || fail "plan from clean is wrong"
 [ ! -e "$KEY" ] && [ ! -e "$LIST" ] && [ ! -s "$T/curl" ] || fail "plan wrote or fetched something"
 [ -z "$(acts)" ] || fail "plan ran a change"
 
@@ -93,10 +96,12 @@ reset
 reset
 [ "$(step apply)" = "$(printf '%s\n' "done: save the Mullvad key to $KEY" "done: write $LIST, apt-get update" \
   'done: install mullvad-vpn 2026.5' 'done: enable and start mullvad-daemon' "done: log in to the Mullvad account from $QBT_ENV" \
-  'done: mullvad auto-connect set on' 'done: mullvad lockdown-mode set on' 'done: mullvad lan set allow' "$MANY")" ] || fail "apply from clean is wrong"
+  'done: mullvad auto-connect set on' 'done: mullvad lockdown-mode set on' 'done: mullvad lan set allow' \
+  'done: mullvad connect, Connected' "$MANY")" ] || fail "apply from clean is wrong"
 [ "$(grep -c '^install -D -m 0644 ' "$T/calls")" -eq 1 ] || fail "key was not installed once"
 [ "$(acts)" = "$(printf '%s\n' "mkdir -p $(dirname "$LIST")" "tee $LIST" 'apt-get update' 'apt-get install -y mullvad-vpn=2026.5' \
-  'systemctl enable --now mullvad-daemon' 'mullvad account login' 'mullvad auto-connect set on' 'mullvad lockdown-mode set on' 'mullvad lan set allow')" ] \
+  'systemctl enable --now mullvad-daemon' 'mullvad account login' 'mullvad auto-connect set on' 'mullvad lockdown-mode set on' 'mullvad lan set allow' \
+  'mullvad connect')" ] \
   || fail "apply order is wrong: $(acts)"
 grep -qx 'deb \[signed-by=/usr/share/keyrings/mullvad-keyring.asc\] https://repository.mullvad.net/deb/stable stable main' "$LIST" || fail "source list text is wrong"
 
@@ -146,5 +151,18 @@ if grep -rl -- "$ACCT" "$T" | grep -v -e '/qbt\.env$' -e '/login_seen$' | grep -
 # (10) An empty QBT_SUDO means no wrapper: plan still runs the stub.
 reset
 [ "$(QBT_SUDO='' step plan | tail -n 1)" = "$MANY" ] || fail "empty QBT_SUDO did not run mullvad directly"
+
+# (11) ST525: a Disconnected tunnel is connected once and reported; a Connected one gets no connect call.
+reset; step apply > /dev/null 2>&1; rm -f "$T/connected"; : > "$T/calls"
+[ "$(step apply)" = "$(printf '%s\n' 'done: mullvad connect, Connected' 'changes: 1')" ] || fail "a disconnected tunnel was not connected alone"
+[ "$(grep -c '^mullvad connect$' "$T/calls")" -eq 1 ] || fail "connect was not called once"
+: > "$T/calls"
+[ "$(step apply)" = "changes: 0" ] && [ -z "$(acts)" ] || fail "a connected tunnel was touched again"
+
+# (12) ST525: a tunnel that never reaches Connected fails in one line, inside QBT_MULLVAD_WAIT (1 s here).
+reset; touch "$T/never_connect"; start=$SECONDS
+if QBT_MULLVAD_WAIT=1 step apply > "$T/out" 2> "$T/err"; then fail "passed without Connected"; fi
+[ "$(wc -l < "$T/err")" -eq 1 ] || fail "a tunnel that never connected did not print one line"
+[ $((SECONDS - start)) -le 5 ] || fail "the wait ran past its limit"
 
 echo "ok: qbt-mullvad.test"
