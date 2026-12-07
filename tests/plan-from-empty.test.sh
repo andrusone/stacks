@@ -121,6 +121,7 @@ for stub in getent chown chmod systemctl; do printf '#!/usr/bin/env bash\nexit 0
 cat > "$APT_BIN/mullvad" <<'STUB'
 #!/usr/bin/env bash
 if [ "$1 $2" = "account get" ]; then echo "Mullvad account: 1234 5678 9012"; fi
+if [ "$1" = status ]; then echo "Connected to test"; fi
 exit 0
 STUB
 chmod +x "$APT_BIN"/*
