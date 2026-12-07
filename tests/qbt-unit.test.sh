@@ -44,7 +44,7 @@ has_all() {
   for line in '[Unit]' 'Description=qBittorrent, behind the Mullvad tunnel' 'Requires=mullvad-daemon.service' \
     'After=network-online.target mullvad-daemon.service' 'Wants=network-online.target' 'RequiresMountsFor=/nas/plex/qbt' \
     '[Service]' 'User=qbt' 'Group=qbt' 'AmbientCapabilities=CAP_NET_RAW' 'CapabilityBoundingSet=CAP_NET_RAW' \
-    'ExecStart=/usr/bin/qbittorrent-nox --profile=/svr/qbt --webui-port=8080' 'Restart=on-failure' 'RestartSec=5' \
+    'ExecStart=/usr/bin/qbittorrent-nox --profile=/svr/qbt --webui-port=8080 --confirm-legal-notice' 'Restart=on-failure' 'RestartSec=5' \
     "ExecStartPre=/usr/bin/timeout 120 /bin/sh -c 'until ip link show wg0-mullvad > /dev/null 2>&1; do sleep 1; done'" \
     '[Install]' 'WantedBy=multi-user.target'; do
     grep -Fxq -- "$line" "$UNIT" || fail "the unit lacks: $line"
@@ -95,5 +95,9 @@ if step apply > "$T/out" 2> "$T/err"; then fail "apply passed when enable failed
 # (8) An empty QBT_SUDO means no wrapper: plan still runs.
 reset
 [ "$(QBT_SUDO='' step plan | tail -n 1)" = "changes: 3" ] || fail "empty QBT_SUDO did not run directly"
+
+# (9) ST525: the unit passes --confirm-legal-notice on ExecStart, so qBittorrent does not stop at its legal notice under systemd.
+reset; step apply > /dev/null
+grep -Fxq 'ExecStart=/usr/bin/qbittorrent-nox --profile=/svr/qbt --webui-port=8080 --confirm-legal-notice' "$UNIT" || fail "the unit lacks --confirm-legal-notice on ExecStart"
 
 echo "ok: qbt-unit.test"

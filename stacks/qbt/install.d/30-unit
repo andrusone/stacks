@@ -35,7 +35,7 @@ Group=qbt
 AmbientCapabilities=CAP_NET_RAW
 CapabilityBoundingSet=CAP_NET_RAW
 ExecStartPre=/usr/bin/timeout 120 /bin/sh -c 'until ip link show wg0-mullvad > /dev/null 2>&1; do sleep 1; done'
-ExecStart=/usr/bin/qbittorrent-nox --profile=/svr/qbt --webui-port=8080
+ExecStart=/usr/bin/qbittorrent-nox --profile=/svr/qbt --webui-port=8080 --confirm-legal-notice
 Restart=on-failure
 RestartSec=5
 
