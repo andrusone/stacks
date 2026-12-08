@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # CORE-FR-07 (ST434): the zone-sync timer, enabled and started at apply. Every 5 minutes, as root: git pull --ff-only in the clone (read-only on the origin), then 05-zone apply, which copies and checks the zone.
-# MVP 2 (ST542, MV4-4): the pull uses the zone's read-only deploy key (CORE_DEPLOY_KEY in CORE_ENV, default /var/lib/stacks/core/zone-deploy-key) over ssh, never an account key. With the key missing, one blocked: line names the git-access.sh command that registers it; this step never creates, copies or registers a key.
+# MVP 2 (ST542, MV4-4), ST561: when CORE_ZONE_URL is a github.com address, the pull uses the zone's read-only deploy key (CORE_DEPLOY_KEY in CORE_ENV, default /var/lib/stacks/core/zone-deploy-key) over ssh, never an account key, and with the key missing one blocked: line names the git-access.sh command that registers it. Any other address is pulled from the clone's origin with no key. This step never creates, copies or registers a key.
 # Usage: 45-zone-timer plan|apply. Writes core-zone-sync.service and .timer under CORE_ROOT/etc/systemd/system when they differ, then daemon-reload and enable --now. Root commands go through CORE_SUDO (default sudo, empty means none).
 set -euo pipefail
 
@@ -23,18 +23,45 @@ env_value() {
 }
 key="$(env_value CORE_DEPLOY_KEY)"
 key="${key:-/var/lib/stacks/core/zone-deploy-key}"
-# The one repository the timer reads (MV4-4), and the script that registers its key: machine sits beside the stacks clone, as in ST538.
-zone_ssh="git@github.com:andrusone/zone.git"
+# ST561: the zone's address decides how it is pulled. A github.com address (https, ssh:// or git@) is the one repository the
+# deploy key reads, its owner and repo taken from the address. Any other address (a local path, a forge IP) is pulled from the
+# clone's own origin, which 05-zone set to CORE_ZONE_URL, with no key asked for. The script that registers the key: machine sits beside the stacks clone, as in ST538.
 access="${GIT_ACCESS_SH:-$here/../../../../machine/tools/git-access/git-access.sh}"
-if [ ! -e "$key" ]; then
-  echo "blocked: no deploy key at $key; run: bash $access --role prod --deploy-repo andrusone/zone"
-  exit 1
+zone_url="$(env_value CORE_ZONE_URL)"
+# github_repo <address>: "OWNER REPO" when the address is on github.com, else nothing.
+github_repo() {
+  local rest="$1"
+  case "$rest" in
+    https://github.com/*) rest="${rest#https://github.com/}" ;;
+    ssh://git@github.com/*) rest="${rest#ssh://git@github.com/}" ;;
+    git@github.com:*) rest="${rest#git@github.com:}" ;;
+    *) return 0 ;;
+  esac
+  rest="${rest%/}"
+  rest="${rest%.git}"
+  if [[ "$rest" =~ ^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)$ ]]; then
+    printf '%s %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+  fi
+  return 0
+}
+gh="$(github_repo "$zone_url")"
+if [ -n "$gh" ]; then
+  read -r owner repo <<< "$gh"
+  if [ ! -e "$key" ]; then
+    echo "blocked: no deploy key at $key; run: bash $access --role prod --deploy-repo $owner/$repo"
+    exit 1
+  fi
+  pull_from="git@github.com:$owner/$repo.git"
+  ssh_env="Environment=\"GIT_SSH_COMMAND=ssh -i $key -o IdentitiesOnly=yes -o BatchMode=yes\""
+else
+  pull_from="origin"
+  ssh_env=""
 fi
 
 service() {
-  printf '%s\n' '[Unit]' 'Description=Pull the core zone clone and copy it to BIND if it passes the check' '[Service]' 'Type=oneshot' 'Environment=CORE_SUDO=' \
-    "Environment=\"GIT_SSH_COMMAND=ssh -i $key -o IdentitiesOnly=yes -o BatchMode=yes\"" \
-    "ExecStart=/usr/bin/git -C /svr/core/data/zone-repo pull --ff-only --quiet $zone_ssh HEAD" "ExecStart=$here/05-zone apply"
+  printf '%s\n' '[Unit]' 'Description=Pull the core zone clone and copy it to BIND if it passes the check' '[Service]' 'Type=oneshot' 'Environment=CORE_SUDO='
+  [ -z "$ssh_env" ] || printf '%s\n' "$ssh_env"
+  printf '%s\n' "ExecStart=/usr/bin/git -C /svr/core/data/zone-repo pull --ff-only --quiet $pull_from HEAD" "ExecStart=$here/05-zone apply"
 }
 timer() {
   printf '%s\n' '[Unit]' 'Description=Run the core zone sync every 5 minutes' '[Timer]' 'OnBootSec=1min' 'OnUnitActiveSec=5min' '[Install]' 'WantedBy=timers.target'
