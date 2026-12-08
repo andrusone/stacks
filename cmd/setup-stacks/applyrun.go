@@ -29,7 +29,11 @@ func applyRun(stdout, stderr io.Writer, e env, s stack.Stack) int {
 		fmt.Fprintf(stderr, "error: cannot read the commit of %s: %s\n", e.Cfg.CloneDir, strings.TrimSpace(head))
 		return 1
 	}
-	lines, err := installer.Apply(e.Cfg, e.Exec, s, installed, strings.TrimSpace(head))
+	commit := strings.TrimSpace(head)
+	lines, err := installer.Apply(e.Cfg, e.Exec, s, installed, commit)
+	if err != nil && accessBlocked(lines) && accessTerminal() {
+		lines, err = clearAccess(stdout, stderr, e, s, installed, commit)
+	}
 	for _, line := range lines {
 		fmt.Fprintln(stdout, line)
 	}
@@ -38,6 +42,31 @@ func applyRun(stdout, stderr io.Writer, e env, s stack.Stack) int {
 		return 1
 	}
 	return 0
+}
+
+// accessBlocked reports whether the plan's blocked: lines include one from the repository read-access check.
+func accessBlocked(lines []string) bool {
+	for _, l := range lines {
+		if strings.HasPrefix(l, "blocked: cannot read ") && strings.HasSuffix(l, accessHint) {
+			return true
+		}
+	}
+	return false
+}
+
+// clearAccess is the terminal path of a blocked access check (SI-FR-12): it runs git-access.sh --role personal
+// with the terminal attached, then apply again, which tests access again before any change. The first plan's
+// blocked: lines are not printed; if access still fails, the second plan's lines are the answer.
+func clearAccess(stdout, stderr io.Writer, e env, s stack.Stack, installed []record.Record, commit string) ([]string, error) {
+	script, ok := accessScript(e.Cfg.CloneDir)
+	if !ok {
+		return []string{accessNotFound}, fmt.Errorf("error: %s is blocked: fix the blocked: lines, then run --apply again", s.Name)
+	}
+	fmt.Fprintln(stdout, accessLabel)
+	if err := runAccess(script, stdout, stderr); err != nil {
+		return nil, fmt.Errorf("error: cannot run %s: %v", script, err)
+	}
+	return installer.Apply(e.Cfg, e.Exec, s, installed, commit)
 }
 
 // realExec runs a command on this machine and returns its combined output. dir "" is the current folder.
