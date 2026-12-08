@@ -59,6 +59,8 @@ git -C "$T/src" add "$ZONE"
 git -C "$T/src" -c user.name=test -c user.email=test@example.invalid commit -q -m zone
 git -C "$T/src" push -q "$T/zone.git" HEAD:refs/heads/main
 printf 'CORE_ROLE=primary\nCORE_PEER=10.10.0.3\nCORE_ZONE_URL=%s\nCORE_LAN=10.10.0.0/16\nCORE_ADMIN=10.10.0.9\nCORE_ADDR=10.10.0.2\n' "$T/zone.git" > "$CORE_ENV"
+# ST542: the zone-sync timer needs its deploy key to exist (45-zone-timer); a placeholder file stands in for the registered key.
+: > "$T/deploy-key" && printf 'CORE_DEPLOY_KEY=%s\n' "$T/deploy-key" >> "$CORE_ENV"
 
 # line_of <text> <output>: the first line number of a line that is exactly text, or nothing.
 line_of() { grep -nFx "$1" <<< "$2" | head -n 1 | cut -d: -f1; }
