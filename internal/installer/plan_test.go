@@ -239,6 +239,21 @@ func TestPlanStepOwnBlockedLinePassesThrough(t *testing.T) {
 	)
 }
 
+// ST563: a note: line from the step is copied through in its order, and it is not a change or a blocker.
+func TestPlanStepNoteLinePassesThroughUncounted(t *testing.T) {
+	f := newPlanFixture(t, "#!/bin/sh\necho 'note: X'; echo 'would: Y'; echo 'changes: 1'\n")
+	f.settle(t)
+	got := Plan(f.cfg, f.stack, f.installed)
+	wantLines(t, got.Lines,
+		"note: X",
+		"would: Y",
+		"changes: 1",
+	)
+	if got.Changes != 1 || got.Blocked {
+		t.Errorf("changes %d blocked %v; want 1 false", got.Changes, got.Blocked)
+	}
+}
+
 func TestPlanUserLookupWithoutHookUsesOS(t *testing.T) {
 	if !userExists(Config{}, "root") {
 		t.Error("root should exist through os/user")
