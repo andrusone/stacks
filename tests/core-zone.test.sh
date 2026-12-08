@@ -93,15 +93,18 @@ env_for "$T/origin.git"
   || fail "apply on a fresh machine did not print a clone and a copy with changes: 2"
 [ -d "$REPO/.git" ] || fail "apply did not clone"
 cmp -s "$REPO/$ZONE_FILE" "$ZONE_DST" || fail "apply did not copy the zone file"
-grep -Fxq "root git clone --depth 1 --quiet $T/origin.git $REPO" "$T/calls" || fail "clone did not go through CORE_SUDO as a shallow clone"
 grep -Fxq "named-checkzone core.andrusonline.com $ZONE_DST" "$T/calls" || fail "the copy was not checked against its \$ORIGIN name"
 grep -Fxq "root chown bind $ZONE_DST" "$T/calls" || fail "the copy was not handed to bind"
+# ST539: the clone is not made through the root runner; root only moves it into place and gives it to core.
+! grep -q '^root git' "$T/calls" || fail "git clone ran through the root runner"
+grep -Eq "^root mv .* $REPO\$" "$T/calls" || fail "the clone was not moved into place by root"
+grep -Fxq "root chown -R core $REPO" "$T/calls" || fail "the clone was not handed to core"
 
 # (3) A rerun ends changes: 0, and so does the plan after it; it copies and chowns nothing again.
 [ "$(step apply)" = "changes: 0" ] || fail "rerun apply did not end changes: 0"
 [ "$(step plan)" = "changes: 0" ] || fail "plan after rerun did not end changes: 0"
 [ "$(count named-checkzone)" -eq 1 ] || fail "rerun checked the zone again"
-[ "$(count 'root chown')" -eq 1 ] || fail "rerun chowned the copy again"
+[ "$(count 'root chown bind')" -eq 1 ] || fail "rerun chowned the copy again"
 
 # (4) A present clone is left alone: a new origin does not change it.
 env_for "$T/newer.git"
@@ -122,7 +125,14 @@ if step apply > "$T/out" 2> "$T/err"; then fail "apply passed with no origin and
 [ "$(wc -l < "$T/err")" -eq 1 ] || fail "unreachable origin did not print exactly one line"
 [ ! -e "$REPO" ] || fail "unreachable origin left a clone folder"
 ! grep -q '^done:' "$T/out" || fail "unreachable origin printed done"
-[ "$(count 'root git clone')" -eq 1 ] || fail "unreachable origin did not try exactly one clone"
+
+# (6b) ST539: a failed clone prints git's own error text, not a line of ours that hides it, and no git clone runs through the root runner.
+reset
+env_for "$T/none.git"
+if step apply > "$T/out" 2> "$T/err"; then fail "apply passed a clone that git could not make"; fi
+grep -Fq "fatal: repository '$T/none.git' does not exist" "$T/err" || fail "git's own error line did not come through"
+! grep -q '^root git' "$T/calls" || fail "a failed clone ran git through the root runner"
+[ ! -e "$REPO" ] || fail "a failed clone left a clone folder"
 
 # (7) A zone that fails named-checkzone is removed and the checker's line is the error.
 reset
@@ -156,7 +166,7 @@ done
 reset
 env_for "$T/origin.git"
 (export CORE_SUDO="$T/bin/rootcmd -n"; step apply > /dev/null) || fail "apply with CORE_SUDO of two words failed"
-grep -Fxq "root -n git clone --depth 1 --quiet $T/origin.git $REPO" "$T/calls" || fail "CORE_SUDO's arguments were not split off the command"
+grep -Eq "^root -n mv .* $REPO\$" "$T/calls" || fail "CORE_SUDO's arguments were not split off the command"
 [ -f "$ZONE_DST" ] || fail "apply with CORE_SUDO of two words did not copy the zone"
 
 # (11) A failed clone with a zone copy in place keeps the copy when the core folder is closed to this user (mode 000; the root stub opens it while its command runs).
@@ -180,7 +190,7 @@ touch "$T/no-bind"
 env_for "$T/origin.git"
 step apply > "$T/out" || fail "apply without a bind user failed"
 grep -Fxq "done: copy $ZONE_FILE to $T/root/svr/core/data/zone" "$T/out" || fail "no copy without a bind user"
-! grep -q chown "$T/calls" || fail "chowned the copy before the bind user exists"
+! grep -q 'chown bind' "$T/calls" || fail "chowned the copy before the bind user exists"
 rm -f "$T/no-bind"
 
 echo "ok: core-zone.test"
