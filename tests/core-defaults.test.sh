@@ -124,4 +124,28 @@ bash "$STEP" plan > /dev/null 2>&1 || true
 bash "$STEP" apply > /dev/null 2>&1 || true
 cmp -s "$T/before" "$CORE_ENV" || fail "the step wrote core.env"
 
-echo "ok core-defaults: LAN from the default route, admin from the SSH client or the LAN, zone owner from the origin; written values win; not-found keeps its block"
+# (10) The later steps see the found values: the real runner runs 01-values, then the real 50-firewall plan (a stub ufw with no rules)
+# names the found admin and LAN. The per-run copy of core.env goes away (TMPDIR is its own folder); core.env is not written.
+HO="$T/handoff/stacks/core"
+mkdir -p "$HO/install.d" "$T/tmp"
+cp "$CORE/install" "$HO/install"
+cp "$CORE/example.env" "$HO/example.env"
+cp "$CORE/install.d/01-values" "$CORE/install.d/50-firewall" "$HO/install.d/"
+chmod +x "$HO/install" "$HO/install.d/01-values" "$HO/install.d/50-firewall"
+cat > "$T/bin/ufw" <<'STUB'
+#!/usr/bin/env bash
+# "ufw status verbose" lists no rules yet; any other ufw call succeeds.
+[ "$1" = status ] && { printf 'Status: active\nDefault: deny (incoming), allow (outgoing)\n'; exit 0; }
+exit 0
+STUB
+chmod +x "$T/bin/ufw"
+printf 'CORE_ZONE_URL=https://github.com/andrusone/zone.git\n' > "$CORE_ENV"
+cp "$CORE_ENV" "$T/before10"
+OUT="$(TMPDIR="$T/tmp" SSH_CONNECTION="10.10.10.7 51234 10.10.0.5 22" CORE_SUDO='' bash "$HO/install" plan 2>&1)" || fail "handoff: install plan exited $?: $OUT"
+grep -qxF -- "would: allow 22/tcp from 10.10.10.7" <<< "$OUT" || fail "handoff: the firewall plan does not name the found admin: $OUT"
+grep -qxF -- "would: allow 53/tcp from 10.10.0.0/16" <<< "$OUT" || fail "handoff: the firewall plan does not name the found LAN: $OUT"
+if grep -q '^found: ' <<< "$OUT"; then fail "handoff: a found: line was printed: $OUT"; fi
+[ -z "$(ls -A "$T/tmp")" ] || fail "handoff: the per-run copy of core.env was left behind"
+cmp -s "$T/before10" "$CORE_ENV" || fail "handoff: core.env was written"
+
+echo "ok core-defaults: LAN from the default route, admin from the SSH client or the LAN, zone owner from the origin; written values win; not-found keeps its block; the firewall plan names the found values"

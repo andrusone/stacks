@@ -37,6 +37,7 @@ resolve() {
   if [ -z "$val" ] && [ -n "$found" ]; then
     R[$key]="$found"
     echo "note: $key is not set; using $found (found: $how)"
+    echo "found: $key=$found"  # read by install, which hands it to the later steps
   fi
 }
 

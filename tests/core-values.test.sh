@@ -24,7 +24,12 @@ touch "$RAN"
 echo "changes: 0"
 STEP
 chmod +x "$T/core/install" "$T/core/install.d/01-values" "$T/core/install.d/50-later"
-export CORE_ENV="$T/core.env" RAN="$T/ran"
+# A stub ip with no routes and no SSH client: an empty key is not found on this node, so it stays blocked (ST547).
+mkdir -p "$T/bin"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$T/bin/ip"
+chmod +x "$T/bin/ip"
+export PATH="$T/bin:$PATH" CORE_ENV="$T/core.env" RAN="$T/ran"
+unset SSH_CONNECTION || true
 
 GOOD_URL=https://github.com/andrusone/zone.git
 GOOD_LAN=10.10.0.0/16
@@ -74,7 +79,8 @@ expect_block "blocked: CORE_LAN=10.10.0/16 is not an IPv4 address or a.b.c.d/n r
 # (3) CORE_ADMIN: the example value, empty, and not an IPv4 address or a.b.c.d/n range.
 write_env "$GOOD_URL" "$GOOD_LAN" "192.0.2.1"
 expect_block "blocked: CORE_ADMIN=192.0.2.1 is the example value; $ADMIN_ADVICE"
-write_env "$GOOD_URL" "$GOOD_LAN" ""
+# With CORE_LAN written, an empty CORE_ADMIN is found as the LAN subnet (ST547), so it is blocked only when CORE_LAN is absent too.
+printf 'CORE_ZONE_URL=%s\nCORE_ADMIN=\n' "$GOOD_URL" > "$CORE_ENV"
 expect_block "blocked: CORE_ADMIN= is empty; $ADMIN_ADVICE"
 write_env "$GOOD_URL" "$GOOD_LAN" "10.10.10.300"
 expect_block "blocked: CORE_ADMIN=10.10.10.300 is not an IPv4 address or a.b.c.d/n range; $ADMIN_ADVICE"
