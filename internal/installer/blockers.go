@@ -20,9 +20,11 @@ type BlockerInput struct {
 	CloneDir   string // the stacks clone
 	SvrDir     string // the folder that must be a separate mount, normally /svr
 	MountsPath string // a file in /proc/self/mounts format
+	Git        string // the git command for the read-access check (SI-FR-12); "" means git on the PATH
 }
 
-// Blockers returns one "blocked: ..." line per problem, in order: the env values, the clone, the mount.
+// Blockers returns one "blocked: ..." line per problem, in order: the env values, the clone, the mount,
+// then read access to each declared repository.
 // It changes nothing on disk.
 func Blockers(in BlockerInput) []string {
 	var out []string
@@ -31,7 +33,7 @@ func Blockers(in BlockerInput) []string {
 	if line := mountBlocker(in.SvrDir, in.MountsPath); line != "" {
 		out = append(out, line)
 	}
-	return out
+	return append(out, accessLines(in)...)
 }
 
 // envBlockers names the missing keys of Stack.Env in EnvFile, then the example file's content.

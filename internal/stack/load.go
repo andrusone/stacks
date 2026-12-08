@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -81,6 +82,7 @@ func loadOne(dir, folder string) (Stack, error) {
 	s.Ports = d.ints("ports")
 	s.NasPaths = d.strs("nas_paths")
 	s.Env = d.strs("env")
+	s.Repos = d.repos("repos")
 	if d.err != nil {
 		return Stack{}, d.err
 	}
@@ -172,6 +174,27 @@ func (d *decoder) strs(key string) []string {
 		return nil
 	}
 	return out
+}
+
+// repoPattern is one OWNER/REPO: two names of letters, digits, dots, dashes and underscores.
+var repoPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
+
+// repos reads the optional list of OWNER/REPO strings. A missing key gives none; each entry must match repoPattern.
+func (d *decoder) repos(key string) []string {
+	if d.err != nil {
+		return nil
+	}
+	if _, ok := d.raw[key]; !ok {
+		return nil
+	}
+	list := d.strs(key)
+	for _, r := range list {
+		if !repoPattern.MatchString(r) {
+			d.fail(key, "%s entry %q must be OWNER/REPO", key, r)
+			return nil
+		}
+	}
+	return list
 }
 
 func (d *decoder) ints(key string) []int {
