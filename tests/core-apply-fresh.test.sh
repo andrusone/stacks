@@ -42,6 +42,11 @@ stub "$T/bin/ufw" 'case "$1 $2" in "status verbose") echo "Status: $(cat "$STUB_
 stub "$T/bin/systemctl" '[ "$*" = "enable --now core-zone-sync.timer" ] && { mkdir -p "$CORE_ROOT/etc/systemd/system/timers.target.wants"; ln -sfn ../core-zone-sync.timer "$CORE_ROOT/etc/systemd/system/timers.target.wants/core-zone-sync.timer"; }; exit 0'
 # ST459: chronyc is on this host's PATH; a stub source keeps 40-chrony from restarting chrony on the host's real chrony state.
 stub "$T/bin/chronyc" "echo '^* ntp.example.net 2 6 377 12 +1ms'"
+# ST550: 02-limits reads this node's addresses and the default route from ip, pings the gateway, and reads the DNS servers from resolvectl.
+# Stubs of a good node: the gateway answers, and DNS is not this node, so the real gateway check never runs here.
+stub "$T/bin/ip" 'case "$*" in *route*) echo "default via 10.10.0.1 dev eth0" ;; *addr*) echo "2: eth0    inet 10.10.0.2/16 brd 10.10.255.255 scope global eth0" ;; esac'
+stub "$T/bin/ping" 'exit 0'
+stub "$T/bin/resolvectl" 'echo "Link 2 (eth0): 1.1.1.1 9.9.9.9"'
 for t in named-checkconf named-checkzone unbound-checkconf; do stub "$T/tools/$t" 'exit 0'; done
 # ST450: AppArmor is on this host: the named profile exists; apparmor_parser is a stub, so no real profile loads.
 stub "$T/bin/apparmor_parser" 'echo "apparmor_parser $*" >> "$STUB_DIR/calls"'

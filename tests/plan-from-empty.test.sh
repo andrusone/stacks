@@ -22,6 +22,12 @@ done
 printf '#!/usr/bin/env bash\nexit 0\n' > "$BIN/mountpoint"; chmod +x "$BIN/mountpoint"
 # ufw is in the golden image (REF-golden-image.md), so it is a base tool here: inactive with default allow, as a fresh node has it.
 printf '#!/usr/bin/env bash\necho "Status: inactive"\necho "Default: allow (incoming), allow (outgoing)"\n' > "$BIN/ufw"; chmod +x "$BIN/ufw"
+# ST550: 02-limits reads this node's addresses and the default route from ip, pings the gateway, and reads the DNS servers from resolvectl.
+# Stubs of a good node: the gateway answers, and DNS is not this node, so the real gateway check never runs here.
+printf '#!/usr/bin/env bash\ncase "$*" in *route*) echo "default via 10.10.0.1 dev eth0" ;; *addr*) echo "2: eth0    inet 10.10.0.2/16 brd 10.10.255.255 scope global eth0" ;; esac\n' > "$BIN/ip"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$BIN/ping"
+printf '#!/usr/bin/env bash\necho "Link 2 (eth0): 1.1.1.1 9.9.9.9"\n' > "$BIN/resolvectl"
+chmod +x "$BIN/ip" "$BIN/ping" "$BIN/resolvectl"
 export PATH="$BIN"
 
 # One env file per stack (placeholder values only). Each stack names its env, root and sudo variables; SUDO is empty, so no sudo is asked.

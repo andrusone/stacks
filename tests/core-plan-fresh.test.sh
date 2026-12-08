@@ -24,6 +24,11 @@ printf '#!/usr/bin/env bash\necho "ufw $*" >> "$STUB_DIR/calls"\necho "Status: i
 for tool in named-checkconf named-checkzone unbound-checkconf systemctl apparmor_parser; do
   printf '#!/usr/bin/env bash\necho "%s $*" >> "$STUB_DIR/calls"\n' "$tool" > "$T/bin/$tool"
 done
+# ST550: 02-limits reads this node's addresses and the default route from ip, pings the gateway, and reads the DNS servers from resolvectl.
+# Stubs of a good node: the gateway answers, and DNS is not this node, so the real gateway check never runs here.
+printf '#!/usr/bin/env bash\ncase "$*" in *route*) echo "default via 10.10.0.1 dev eth0" ;; *addr*) echo "2: eth0    inet 10.10.0.2/16 brd 10.10.255.255 scope global eth0" ;; esac\n' > "$T/bin/ip"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$T/bin/ping"
+printf '#!/usr/bin/env bash\necho "Link 2 (eth0): 1.1.1.1 9.9.9.9"\n' > "$T/bin/resolvectl"
 chmod +x "$T"/bin/*
 export PATH="$T/bin:$PATH"
 
