@@ -259,3 +259,33 @@ func indexOf(key string) int {
 	}
 	return -1
 }
+
+// SI-FR-12: repos is optional; when given, each entry is OWNER/REPO.
+func TestLoadRepos(t *testing.T) {
+	root := t.TempDir()
+	writeStack(t, root, "qbt", fieldsText("", "")+"repos = [\"acme/tools\", \"acme/x.y_z\"]\n")
+	writeStack(t, root, "plain", strings.ReplaceAll(fieldsText("", ""), "qbt", "plain"))
+	stacks, errs := Load(root)
+	if len(errs) != 0 || len(stacks) != 2 {
+		t.Fatalf("stacks %d errors %v", len(stacks), errs)
+	}
+	// Load sorts by folder name: plain, then qbt.
+	if len(stacks[0].Repos) != 0 {
+		t.Errorf("no repos key gives %v, want none", stacks[0].Repos)
+	}
+	if got := stacks[1].Repos; len(got) != 2 || got[0] != "acme/tools" || got[1] != "acme/x.y_z" {
+		t.Errorf("repos = %v", got)
+	}
+}
+
+// SI-FR-12: a malformed repos entry is a load error on its line, and names the stack's file.
+func TestLoadReposMalformedEntry(t *testing.T) {
+	for _, bad := range []string{`repos = ["acme/tools", "nope"]`, `repos = ["a/b/c"]`, `repos = ["https://github.com/a/b"]`, `repos = "acme/tools"`} {
+		root := t.TempDir()
+		writeStack(t, root, "qbt", fieldsText("", "")+bad+"\n")
+		msg := loadOnly(t, root)
+		if !strings.Contains(msg, filepath.Join(root, "qbt", "stack.toml")+":9: repos") {
+			t.Errorf("%s: error %q, want the file, line 9 and repos", bad, msg)
+		}
+	}
+}
