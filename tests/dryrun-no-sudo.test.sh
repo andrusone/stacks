@@ -44,6 +44,8 @@ setup() {
   local d="$T/$1"
   mkdir -p "$d/root/svr/core/data/zone" "$d/root/nas/plex" "$d/src"
   cp "$ROOT/stacks/$1/example.env" "$d/stack.env"
+  # ST542: core's zone-sync timer needs its deploy key to exist (45-zone-timer); a placeholder file stands in for the registered key.
+  if [ "$1" = core ]; then : > "$d/deploy-key"; printf 'CORE_DEPLOY_KEY=%s\n' "$d/deploy-key" >> "$d/stack.env"; fi
   printf '$ORIGIN andrusonline.com.\n' > "$d/root/svr/core/data/zone/db.core.andrusonline.com"
   : > "$d/calls"
 }
