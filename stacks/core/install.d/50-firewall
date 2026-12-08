@@ -34,8 +34,9 @@ admin="$(env_value CORE_ADMIN)"
 # ST549: the values the last apply wrote. No record yet (a node built before ST549) means nothing is deleted; see the evidence.
 root="${CORE_ROOT-}"
 record="$root/etc/stacks/core-firewall.applied"
-old_lan="" old_admin=""
+old_lan="" old_admin="" had_record=""
 if root_run test -f "$record"; then
+  had_record=yes
   old_lan="$(root_run sed -n 's/^lan=//p' "$record")"
   old_admin="$(root_run sed -n 's/^admin=//p' "$record")"
 fi
@@ -45,6 +46,10 @@ fi
 if command -v ufw > /dev/null; then status="$(root_run ufw status verbose)"
 elif [ "$mode" = plan ]; then echo "note: ufw is not installed yet; the rules are checked after 10-packages"; status=""
 else echo "error: ufw is missing; 10-packages does not install it" >&2; exit 1; fi
+# ST549: no record and a rule on 53, 123 or 22 already here: it may be from an earlier CORE_LAN or CORE_ADMIN, which this step cannot delete.
+if [ -z "$had_record" ] && awk '$2 == "ALLOW" && ($1 ~ /^(53|123|22)\//) { found = 1 } END { exit !found }' <<< "$status"; then
+  echo "note: ufw may hold rules from an earlier CORE_LAN or CORE_ADMIN; check ufw status numbered"
+fi
 
 n=0
 # act TEXT CMD...: one change. Plan prints it as would:; apply runs CMD and prints it as done:.
