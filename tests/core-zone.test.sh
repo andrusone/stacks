@@ -106,11 +106,17 @@ grep -Fxq "root chown -R core $REPO" "$T/calls" || fail "the clone was not hande
 [ "$(count named-checkzone)" -eq 1 ] || fail "rerun checked the zone again"
 [ "$(count 'root chown bind')" -eq 1 ] || fail "rerun chowned the copy again"
 
-# (4) A present clone is left alone: a new origin does not change it.
+# (4) A present clone whose origin is not CORE_ZONE_URL is repointed (CORE-FR-12, ST548): plan names it, apply sets the new origin and copies its zone, and the rerun is changes: 0.
 env_for "$T/newer.git"
-[ "$(step apply)" = "changes: 0" ] || fail "apply with a present clone did not end changes: 0"
-cmp -s "$REPO/$ZONE_FILE" "$ZONE_DST" || fail "a present clone's copy changed"
-grep -q 'ns1 IN A 10.10.0.2' "$ZONE_DST" || fail "the copy is not the first fetch"
+[ "$(step plan)" = "$(printf '%s\n' "would: change the zone origin from $T/origin.git to $T/newer.git" 'changes: 1')" ] \
+  || fail "plan with a changed CORE_ZONE_URL did not name the origin change"
+grep -q 'ns1 IN A 10.10.0.2' "$ZONE_DST" || fail "plan changed the copy"
+[ "$(step apply)" = "$(printf '%s\n' "done: change the zone origin from $T/origin.git to $T/newer.git" "done: copy $ZONE_FILE to $T/root/svr/core/data/zone" 'changes: 2')" ] \
+  || fail "apply with a changed CORE_ZONE_URL did not print the origin change and the copy with changes: 2"
+[ "$(git -C "$REPO" remote get-url origin)" = "$T/newer.git" ] || fail "apply did not set the clone's origin"
+grep -q 'ns1 IN A 10.10.0.3' "$ZONE_DST" || fail "the served zone is not the new origin's"
+[ "$(step apply)" = "changes: 0" ] || fail "rerun after the origin change did not end changes: 0"
+[ "$(step plan)" = "changes: 0" ] || fail "plan after the origin change did not end changes: 0"
 
 # (5) A custom CORE_ZONE_FILE names the file in the origin and the copy.
 reset
