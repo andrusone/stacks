@@ -105,4 +105,10 @@ for mode in plan apply; do
   [ -z "$out" ] || fail "$mode with a good env printed: $out"
 done
 
-echo "ok core-values: 3 keys x example, empty, malformed; all three at once; absent key; good env in plan and apply"
+# (7) ST561: the installer's manifest names these keys as found by 01-values (env_found), and reads the zone from CORE_ZONE_URL,
+# so an absent CORE_LAN or CORE_ADMIN gets no blocked: line from the installer's own check.
+grep -qx 'env_found = \["CORE_ZONE_URL", "CORE_LAN", "CORE_ADMIN"\]' "$CORE/stack.toml" \
+  || fail "stack.toml does not declare env_found for CORE_ZONE_URL, CORE_LAN and CORE_ADMIN"
+grep -qx 'repos = \["env:CORE_ZONE_URL"\]' "$CORE/stack.toml" || fail "stack.toml repos is not env:CORE_ZONE_URL"
+
+echo "ok core-values: 3 keys x example, empty, malformed; all three at once; absent key; good env in plan and apply; env_found and repos in stack.toml"
