@@ -14,6 +14,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 export STUB_DIR="$T"
 export CORE_ENV="$T/core.env"
 export CORE_SUDO="$T/bin/rootcmd"
+export CORE_ROOT="$T/root" # ST549: the applied record sits here, never in /etc/stacks
 mkdir -p "$T/bin"
 printf '%s\n' 'CORE_ROLE=primary' 'CORE_LAN=10.10.0.0/16' 'CORE_ADMIN=10.10.1.5' > "$CORE_ENV"
 
@@ -36,6 +37,11 @@ case "$1" in
   default)
     [ "$2" = deny ] && [ "$3" = incoming ] || { echo "stub: bad ufw default $*" >&2; exit 1; }
     echo deny > "$STUB_DIR/policy" ;;
+  delete)
+    # ufw delete allow from <src> to any port <p> proto <proto>: removes that one rule
+    [ "$2" = allow ] && [ "$3" = from ] && [ "$5" = to ] && [ "$7" = port ] && [ "$9" = proto ] || { echo "stub: bad ufw delete $*" >&2; exit 1; }
+    grep -vxF "${8}/${10} ALLOW $4" "$STUB_DIR/rules" > "$STUB_DIR/rules.new" || true
+    mv "$STUB_DIR/rules.new" "$STUB_DIR/rules" ;;
   --force)
     [ "$2" = enable ] || { echo "stub: bad ufw $*" >&2; exit 1; }
     echo active > "$STUB_DIR/state" ;;
@@ -123,8 +129,8 @@ printf '%s\n' 'CORE_LAN="10.10.0.0/16"  ' "CORE_ADMIN='10.10.1.5'  "$'\r' > "$T/
 [ "$(CORE_ENV="$T/quoted.env" step apply)" = "changes: 0" ] || fail "quoted or padded values added a rule on rerun"
 [ "$(allow_calls)" -eq 0 ] || fail "quoted or padded values still ran ufw allow"
 
-# (8) Only status, allow, default deny incoming and --force enable run: never delete, reset or disable.
-! grep -Eq '^(root )?ufw (delete|reset|disable|default [^d])' "$T/calls" || fail "step changed ufw beyond what it may"
+# (8) Only status, allow, delete (a recorded value, see 11), default deny incoming and --force enable run: never reset or disable.
+! grep -Eq '^(root )?ufw (reset|disable|default [^d])' "$T/calls" || fail "step changed ufw beyond what it may"
 
 # (9) A missing env file or key stops the step before any ufw call.
 reset
@@ -142,5 +148,53 @@ touch "$T/status_fail"
 if step apply > "$T/out" 2> /dev/null; then fail "apply passed when ufw status failed"; fi
 [ "$(grep -c '^ufw \(allow\|default\|--force\)' "$T/calls")" -eq 0 ] || fail "ufw status failure still changed ufw"
 ! grep -q '^done:' "$T/out" || fail "ufw status failure printed done"
+
+# (11) ST549: a changed CORE_LAN or CORE_ADMIN adds the new rules and deletes only the old rule this step recorded; a stale rule it did not write stays.
+reset; four_rules; echo '53/tcp ALLOW 10.99.0.0/16' >> "$T/rules"
+printf '%s\n' 'CORE_LAN=10.30.0.0/16' 'CORE_ADMIN=10.10.1.5' > "$T/moved.env"
+[ "$(CORE_ENV="$T/moved.env" step apply)" = "$(printf '%s\n' \
+  'done: allow 53/tcp from 10.30.0.0/16' \
+  'done: delete 53/tcp from 10.10.0.0/16 (the old value)' \
+  'done: allow 53/udp from 10.30.0.0/16' \
+  'done: delete 53/udp from 10.10.0.0/16 (the old value)' \
+  'done: allow 123/udp from 10.30.0.0/16' \
+  'done: delete 123/udp from 10.10.0.0/16 (the old value)' \
+  'changes: 6')" ] || fail "a changed CORE_LAN did not add the new rules and delete the recorded old ones"
+[ "$(grep '^ufw delete' "$T/calls")" = "$(printf '%s\n' \
+  'ufw delete allow from 10.10.0.0/16 to any port 53 proto tcp' \
+  'ufw delete allow from 10.10.0.0/16 to any port 53 proto udp' \
+  'ufw delete allow from 10.10.0.0/16 to any port 123 proto udp')" ] || fail "ufw delete ran for something other than the recorded old LAN rules"
+! grep -q '10\.10\.0\.0/16' "$T/rules" || fail "an old LAN rule is still in ufw"
+grep -Fxq '53/tcp ALLOW 10.99.0.0/16' "$T/rules" || fail "a stale rule this step did not write was deleted"
+grep -Fxq 'lan=10.30.0.0/16' "$T/root/etc/stacks/core-firewall.applied" || fail "the record did not take the new CORE_LAN"
+[ "$(CORE_ENV="$T/moved.env" step apply)" = "changes: 0" ] || fail "rerun after the LAN change did not end changes: 0"
+
+printf '%s\n' 'CORE_LAN=10.30.0.0/16' 'CORE_ADMIN=10.10.2.9' > "$T/moved2.env"
+[ "$(CORE_ENV="$T/moved2.env" step apply)" = "$(printf '%s\n' \
+  'done: allow 22/tcp from 10.10.2.9' \
+  'done: delete 22/tcp from 10.10.1.5 (the old value)' \
+  'changes: 2')" ] || fail "a changed CORE_ADMIN did not add the new ssh rule and delete the recorded old one"
+grep -Fxq 'ufw delete allow from 10.10.1.5 to any port 22 proto tcp' "$T/calls" || fail "the old ssh rule was not the one deleted"
+
+# (12) ST549: a node built before ST549 has no record. Its first apply notes the rules it may hold, deletes nothing, and records the values.
+rm -rf "$T/root"; reset; four_rules
+[ "$(step apply)" = "$(printf '%s\n' \
+  'note: ufw may hold rules from an earlier CORE_LAN or CORE_ADMIN; check ufw status numbered' \
+  'changes: 0')" ] || fail "a node with no record and 53/123/22 rules did not print the note"
+[ -f "$T/root/etc/stacks/core-firewall.applied" ] || fail "the first apply did not record the values"
+[ "$(step apply)" = "changes: 0" ] || fail "the note printed again once the record existed"
+
+rm -rf "$T/root"; reset; four_rules
+[ "$(CORE_ENV="$T/moved.env" step apply)" = "$(printf '%s\n' \
+  'note: ufw may hold rules from an earlier CORE_LAN or CORE_ADMIN; check ufw status numbered' \
+  'done: allow 53/tcp from 10.30.0.0/16' \
+  'done: allow 53/udp from 10.30.0.0/16' \
+  'done: allow 123/udp from 10.30.0.0/16' \
+  'changes: 3')" ] || fail "a node with no record and a changed CORE_LAN did not note the old rules and add the new ones"
+! grep -q '^ufw delete' "$T/calls" || fail "a node with no record deleted a rule"
+grep -Fxq '53/tcp ALLOW 10.10.0.0/16' "$T/rules" || fail "a node with no record lost its old rule"
+
+rm -rf "$T/root"; fresh
+[ "$(step apply)" = "$(printf '%s\n' 'done: allow 22/tcp from 10.10.1.5' 'done: allow 53/tcp from 10.10.0.0/16' 'done: allow 53/udp from 10.10.0.0/16' 'done: allow 123/udp from 10.10.0.0/16' 'done: set ufw default deny incoming' 'done: enable ufw' 'changes: 6')" ] || fail "a fresh node with no record printed a note or other output"
 
 echo "ok: core-firewall.test"
