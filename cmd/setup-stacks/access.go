@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 )
 
 // accessHint ends the blocked: line the repository read-access check prints (SI-FR-12, internal/installer/access.go).
@@ -40,10 +41,56 @@ func accessScript(clone string) (path string, ok bool) {
 	return path, err == nil && !fi.IsDir()
 }
 
-// runAccess runs git-access.sh --role personal with this terminal attached, so its prompts reach the owner, and
-// waits. Its exit status is not the answer: the access check runs again after it. Only a failure to start is an error.
-func runAccess(script string, stdout, stderr io.Writer) error {
-	cmd := exec.Command(script, "--role", "personal")
+// accessRun is one git-access.sh run a plan's blocked: lines ask for (SI-FR-12): the line to print before it, its
+// argv, and missing when machine's script is in neither place.
+type accessRun struct {
+	label   string
+	argv    []string
+	missing bool
+}
+
+// accessRuns lists the runs the blocked: lines ask for, each once, in plan order. A repository read-access line
+// asks for machine's git-access.sh --role personal. A line with "run: bash <path> <args>" (ST544) asks for exactly
+// that: the path and args as printed, nothing added, and only when the path ends in git-access.sh.
+func accessRuns(lines []string, clone string) []accessRun {
+	var runs []accessRun
+	seen := map[string]bool{}
+	add := func(r accessRun) {
+		if key := strings.Join(r.argv, "\x00"); !seen[key] {
+			seen[key] = true
+			runs = append(runs, r)
+		}
+	}
+	for _, l := range lines {
+		if strings.HasPrefix(l, "blocked: cannot read ") && strings.HasSuffix(l, accessHint) {
+			script, ok := accessScript(clone)
+			add(accessRun{label: accessLabel, argv: []string{script, "--role", "personal"}, missing: !ok})
+		} else if path, args, ok := printedRun(l); ok {
+			argv := append([]string{"bash", path}, args...)
+			add(accessRun{label: "access: running " + strings.Join(argv, " "), argv: argv})
+		}
+	}
+	return runs
+}
+
+// printedRun reads the "run: bash <path> <args>" hint of a blocked: line (ST544). ok is false unless the path's
+// last element is git-access.sh: any other script named in a hint is never run.
+func printedRun(line string) (path string, args []string, ok bool) {
+	if !strings.HasPrefix(line, "blocked:") {
+		return "", nil, false
+	}
+	_, rest, found := strings.Cut(line, "run: bash ")
+	fields := strings.Fields(rest)
+	if !found || len(fields) == 0 || filepath.Base(fields[0]) != "git-access.sh" {
+		return "", nil, false
+	}
+	return fields[0], fields[1:], true
+}
+
+// runAccess runs argv with this terminal attached, so git-access.sh's prompts reach the owner, and waits. Its exit
+// status is not the answer: the access check runs again after it. Only a failure to start is an error.
+func runAccess(argv []string, stdout, stderr io.Writer) error {
+	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, stdout, stderr
 	err := cmd.Run()
 	if _, exited := err.(*exec.ExitError); exited {
