@@ -10,6 +10,9 @@ if command -v go >/dev/null 2>&1; then
   GO=(go)
 elif command -v mise >/dev/null 2>&1 && (cd "$ROOT" && mise where go >/dev/null 2>&1); then
   GO=(mise x go -- go)
+elif [ -x "${MACHINE_MISE_SHIMS:-/opt/mise/shims}/go" ]; then
+  # SI-NFR-01 (ST556): machine's setup puts Go in the machine-wide shims, which a throwaway user's PATH may lack.
+  GO=("${MACHINE_MISE_SHIMS:-/opt/mise/shims}/go")
 fi
 
 missing=()

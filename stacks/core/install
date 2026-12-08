@@ -2,6 +2,8 @@
 # CORE-FR-01 (ST395): the core's install step. Usage: install plan|apply
 # Runs each executable in install.d/ in name order with the same argument, prints its lines
 # and ends "changes: n" with the sum. A failing file stops it with a non-zero exit.
+# CORE-FR-11 (ST547): after 01-values, the values it found (its found: lines) are added to a per-run copy of core.env,
+# and CORE_ENV points the later steps at that copy. The copy is removed on exit; core.env itself is never written.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -12,6 +14,8 @@ case "${1:-}" in
 esac
 
 total=0
+copy=""
+trap '[ -z "$copy" ] || rm -f "$copy"' EXIT
 shopt -s nullglob
 for step in "$HERE"/install.d/*; do
   [ -f "$step" ] && [ -x "$step" ] || continue
@@ -20,7 +24,12 @@ for step in "$HERE"/install.d/*; do
     echo "error: $(basename "$step") failed" >&2
     exit 1
   fi
-  printf '%s\n' "$out" | grep -v '^changes: ' || true
+  printf '%s\n' "$out" | grep -v -e '^changes: ' -e '^found: ' || true
+  if [ "$(basename "$step")" = 01-values ]; then
+    copy="$(mktemp)"
+    { awk 1 "${CORE_ENV:-/etc/stacks/core.env}" 2> /dev/null || true; sed -n 's/^found: //p' <<< "$out"; } > "$copy"
+    export CORE_ENV="$copy"
+  fi
   n="$(printf '%s\n' "$out" | sed -n 's/^changes: \([0-9]*\)$/\1/p' | tail -n 1)"
   total=$((total + ${n:-0}))
 done

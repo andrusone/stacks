@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# CORE-FR-10 (ST546), CORE-FR-11 (ST547): refuses an example, empty or malformed value in core.env before any other step runs. One blocked: line per bad key, exit 1.
+# A key that is absent or empty takes the value this node finds for it, with one note: line. A value written in the file always wins.
+# Usage: 01-values plan|apply. Reads CORE_ZONE_URL, CORE_LAN and CORE_ADMIN from CORE_ENV (default /etc/stacks/core.env), never sourced.
+# A key that is absent and not found is not checked here. The example values are compared with example.env next to this stack.
+set -euo pipefail
+
+case "${1:-}" in
+  plan | apply) ;;
+  *) echo "error: 01-values takes plan or apply" >&2; exit 1 ;;
+esac
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+EXAMPLE="$HERE/example.env"
+ENV_FILE="${CORE_ENV:-/etc/stacks/core.env}"
+[ -r "$ENV_FILE" ] || { echo "error: $ENV_FILE is missing; the installer blocks until it exists" >&2; exit 1; }
+[ -r "$EXAMPLE" ] || { echo "error: $EXAMPLE is missing" >&2; exit 1; }
+
+# The same reader as 05-zone, for either file: env_in <file> <key>; the last line wins, quotes are dropped.
+env_in() {
+  local line
+  line="$(grep -E "^$2=" "$1" | tail -n 1 || true)"
+  line="${line#"$2="}"
+  printf '%s\n' "${line//\"/}"
+}
+
+octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+ipv4_range='^'"$octet"'\.'"$octet"'\.'"$octet"'\.'"$octet"'(/(3[0-2]|[12]?[0-9]))?$'
+bad=0
+declare -A R=()  # the value each key takes: the file's, or the one found for it
+
+# resolve <key> <found value> <how>: R[key] is the file's value, or the found value when the key is absent or empty.
+resolve() {
+  local key="$1" found="$2" how="$3" val
+  val="$(env_in "$ENV_FILE" "$key")"
+  R[$key]="$val"
+  if [ -z "$val" ] && [ -n "$found" ]; then
+    R[$key]="$found"
+    echo "note: $key is not set; using $found (found: $how)"
+    echo "found: $key=$found"  # read by install, which hands it to the later steps
+  fi
+}
+
+# CORE_LAN: the subnet of the default route's interface, from the proto kernel line for that device.
+routes="$(ip -4 route 2> /dev/null || true)"
+dev="$(awk '$1 == "default" { for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }' <<< "$routes")"
+lan=""
+[ -n "$dev" ] && lan="$(awk -v d="$dev" '$2 == "dev" && $3 == d && /proto kernel/ { print $1; exit }' <<< "$routes")"
+resolve CORE_LAN "$lan" "the subnet of $dev, the default route's interface"
+
+# CORE_ADMIN: the address of the SSH client running this install, else the LAN subnet.
+client="${SSH_CONNECTION:-}"
+client="${client%% *}"
+admin="" how=""
+if [[ "$client" =~ $ipv4_range ]]; then
+  admin="$client" how="the SSH client, SSH_CONNECTION"
+elif [[ "${R[CORE_LAN]:-}" =~ $ipv4_range ]]; then
+  admin="${R[CORE_LAN]}" how="the LAN subnet, no IPv4 SSH client"
+fi
+resolve CORE_ADMIN "$admin" "$how"
+
+# CORE_ZONE_URL: the owner part of the stacks clone's origin on github.com.
+origin="$(git -C "$HERE/../.." remote get-url origin 2> /dev/null || true)"
+owner=""
+case "$origin" in
+  *github.com[:/]*) rest="${origin%/*}"; owner="${rest##*[:/]}" ;;
+esac
+[[ "$owner" =~ ^[A-Za-z0-9_.-]+$ ]] || owner=""
+zone=""
+[ -n "$owner" ] && zone="https://github.com/$owner/zone.git"
+resolve CORE_ZONE_URL "$zone" "the owner of the stacks clone's origin, $owner"
+
+# check <key> <shape regex> <shape words> <what belongs there>
+check() {
+  local key="$1" re="$2" shape="$3" advice="$4" val="${R[$1]:-}" ex
+  if [ -z "$val" ]; then
+    # Absent and not found: not this step's concern. Empty and not found: blocked.
+    grep -qE "^$key=" "$ENV_FILE" || return 0
+    echo "blocked: $key= is empty; $advice"
+  else
+    ex="$(env_in "$EXAMPLE" "$key")"
+    if [ -n "$ex" ] && [ "$val" = "$ex" ]; then
+      echo "blocked: $key=$val is the example value; $advice"
+    elif ! [[ "$val" =~ $re ]]; then
+      echo "blocked: $key=$val is not $shape; $advice"
+    else
+      return 0
+    fi
+  fi
+  bad=1
+}
+
+check CORE_ZONE_URL '^(https://[^[:space:]]+|/[^[:space:]]+)$' "an https:// URL or an absolute path" \
+  "put the zone repository's address: https:// with no key or token, or an absolute path on this VM"
+check CORE_LAN "$ipv4_range" "an IPv4 address or a.b.c.d/n range" \
+  "put the LAN range shown by ip -4 route"
+check CORE_ADMIN "$ipv4_range" "an IPv4 address or a.b.c.d/n range" \
+  "put the address or range allowed to SSH in, e.g. 10.10.10.0/24"
+
+[ "$bad" -eq 0 ] || exit 1
