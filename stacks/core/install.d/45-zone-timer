@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # CORE-FR-07 (ST434): the zone-sync timer, enabled and started at apply. Every 5 minutes, as root: git pull --ff-only in the clone (read-only on the origin), then 05-zone apply, which copies and checks the zone.
+# MVP 2 (ST542, MV4-4): the pull uses the zone's read-only deploy key (CORE_DEPLOY_KEY in CORE_ENV, default /var/lib/stacks/core/zone-deploy-key) over ssh, never an account key. With the key missing, one blocked: line names the git-access.sh command that registers it; this step never creates, copies or registers a key.
 # Usage: 45-zone-timer plan|apply. Writes core-zone-sync.service and .timer under CORE_ROOT/etc/systemd/system when they differ, then daemon-reload and enable --now. Root commands go through CORE_SUDO (default sudo, empty means none).
 set -euo pipefail
 
@@ -12,9 +13,28 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 units="${CORE_ROOT-}/etc/systemd/system"
 SUDO="${CORE_SUDO-sudo}"
 root_run() { ${SUDO:+"$SUDO"} "$@"; }
+
+ENV_FILE="${CORE_ENV:-/etc/stacks/core.env}"
+env_value() {
+  local line
+  line="$(grep -E "^$1=" "$ENV_FILE" 2> /dev/null | tail -n 1 || true)"
+  line="${line#"$1="}"
+  printf '%s\n' "${line//\"/}"
+}
+key="$(env_value CORE_DEPLOY_KEY)"
+key="${key:-/var/lib/stacks/core/zone-deploy-key}"
+# The one repository the timer reads (MV4-4), and the script that registers its key: machine sits beside the stacks clone, as in ST538.
+zone_ssh="git@github.com:andrusone/zone.git"
+access="${GIT_ACCESS_SH:-$here/../../../../machine/tools/git-access/git-access.sh}"
+if [ ! -e "$key" ]; then
+  echo "blocked: no deploy key at $key; run: bash $access --role prod --deploy-repo andrusone/zone"
+  exit 1
+fi
+
 service() {
   printf '%s\n' '[Unit]' 'Description=Pull the core zone clone and copy it to BIND if it passes the check' '[Service]' 'Type=oneshot' 'Environment=CORE_SUDO=' \
-    'ExecStart=/usr/bin/git -C /svr/core/data/zone-repo pull --ff-only --quiet' "ExecStart=$here/05-zone apply"
+    "Environment=\"GIT_SSH_COMMAND=ssh -i $key -o IdentitiesOnly=yes -o BatchMode=yes\"" \
+    "ExecStart=/usr/bin/git -C /svr/core/data/zone-repo pull --ff-only --quiet $zone_ssh HEAD" "ExecStart=$here/05-zone apply"
 }
 timer() {
   printf '%s\n' '[Unit]' 'Description=Run the core zone sync every 5 minutes' '[Timer]' 'OnBootSec=1min' 'OnUnitActiveSec=5min' '[Install]' 'WantedBy=timers.target'
