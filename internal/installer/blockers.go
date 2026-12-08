@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"stacks/internal/stack"
@@ -43,15 +44,19 @@ func envBlockers(in BlockerInput) []string {
 		return nil // env = [] (ST348): no values needed, so no file is required
 	}
 	data, err := os.ReadFile(in.EnvFile)
-	have := map[string]bool{}
+	have := map[string]string{}
 	if err == nil {
-		have = keysWithValues(data)
+		have = envValues(data)
 	}
 	var missing []string
 	for _, k := range in.Stack.Env {
-		if !have[k] {
-			missing = append(missing, k)
+		if _, ok := have[k]; ok {
+			continue
 		}
+		if err == nil && slices.Contains(in.Stack.EnvFound, k) {
+			continue // SI-FR-13: the stack's first step fills this key in, so it is not missing
+		}
+		missing = append(missing, k)
 	}
 	if err == nil && len(missing) == 0 {
 		return nil
@@ -70,17 +75,19 @@ func envBlockers(in BlockerInput) []string {
 	return out
 }
 
-// keysWithValues reads KEY=value lines and returns the keys whose value is not empty.
-func keysWithValues(data []byte) map[string]bool {
-	have := map[string]bool{}
+// envValues reads KEY=value lines and returns each key whose value is not empty, with that value (trimmed). A
+// key given twice keeps its first non-empty value.
+func envValues(data []byte) map[string]string {
+	have := map[string]string{}
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	for sc.Scan() {
 		key, val, ok := strings.Cut(sc.Text(), "=")
 		if !ok {
 			continue
 		}
-		if key = strings.TrimSpace(key); key != "" && strings.TrimSpace(val) != "" {
-			have[key] = true
+		key, val = strings.TrimSpace(key), strings.TrimSpace(val)
+		if _, seen := have[key]; !seen && key != "" && val != "" {
+			have[key] = val
 		}
 	}
 	return have

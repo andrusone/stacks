@@ -2,6 +2,7 @@ package installer
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -103,4 +104,59 @@ func writeMounts(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// envRepo is cleanInput for a stack whose env file also holds REPO=value, with git stub.
+func envRepo(t *testing.T, git, value string) BlockerInput {
+	t.Helper()
+	in := cleanInput(t)
+	if err := os.WriteFile(in.EnvFile, []byte("A=1\nB=2\nREPO="+value+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	in.Stack.Repos = []string{"env:REPO"}
+	in.Git = git
+	return in
+}
+
+// SI-FR-12: an env:KEY whose address is a local bare repository passes, with real git.
+func TestAccessEnvKeyLocalBareRepoPasses(t *testing.T) {
+	bare := filepath.Join(t.TempDir(), "zone.git")
+	if out, err := exec.Command("git", "init", "-q", "--bare", bare).CombinedOutput(); err != nil {
+		t.Fatalf("git init --bare: %v: %s", err, out)
+	}
+	wantLines(t, Blockers(envRepo(t, "", bare)))
+}
+
+// SI-FR-12: an env:KEY whose address does not exist gives one blocked: cannot read <address> line.
+func TestAccessEnvKeyMissingPathGivesOneLine(t *testing.T) {
+	addr := filepath.Join(t.TempDir(), "absent.git")
+	got := Blockers(envRepo(t, "", addr))
+	if len(got) != 1 || !strings.HasPrefix(got[0], "blocked: cannot read "+addr+": ") {
+		t.Errorf("blockers %q, want one line naming %s", got, addr)
+	}
+}
+
+// SI-FR-12: the address is tested as given, with git never prompting; git is not run when the value is absent.
+func TestAccessEnvKeyAddressAsGiven(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "args")
+	git := stubGit(t, "echo \"$* prompt=$GIT_TERMINAL_PROMPT\" >> "+log+"\nexit 0")
+	wantLines(t, Blockers(envRepo(t, git, "/srv/zone.git")))
+	got, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "ls-remote /srv/zone.git HEAD prompt=0\n"; string(got) != want {
+		t.Errorf("git was called with %q, want %q", got, want)
+	}
+}
+
+// SI-FR-12: an env:KEY whose value is empty or absent is skipped with no line, and git is never run.
+func TestAccessEnvKeyEmptyOrAbsentIsSkipped(t *testing.T) {
+	git := stubGit(t, "exit 128")
+	wantLines(t, Blockers(envRepo(t, git, "")))
+	in := envRepo(t, git, "")
+	if err := os.WriteFile(in.EnvFile, []byte("A=1\nB=2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantLines(t, Blockers(in))
 }
