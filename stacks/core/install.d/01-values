@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# CORE-FR-10 (ST546): refuses an example, empty or malformed value in core.env before any other step runs. One blocked: line per bad key, exit 1.
+# Usage: 01-values plan|apply. Reads CORE_ZONE_URL, CORE_LAN and CORE_ADMIN from CORE_ENV (default /etc/stacks/core.env), never sourced.
+# A key that is absent is not checked here. The example values are compared with example.env next to this stack.
+set -euo pipefail
+
+case "${1:-}" in
+  plan | apply) ;;
+  *) echo "error: 01-values takes plan or apply" >&2; exit 1 ;;
+esac
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+EXAMPLE="$HERE/example.env"
+ENV_FILE="${CORE_ENV:-/etc/stacks/core.env}"
+[ -r "$ENV_FILE" ] || { echo "error: $ENV_FILE is missing; the installer blocks until it exists" >&2; exit 1; }
+[ -r "$EXAMPLE" ] || { echo "error: $EXAMPLE is missing" >&2; exit 1; }
+
+# The same reader as 05-zone, for either file: env_in <file> <key>; the last line wins, quotes are dropped.
+env_in() {
+  local line
+  line="$(grep -E "^$2=" "$1" | tail -n 1 || true)"
+  line="${line#"$2="}"
+  printf '%s\n' "${line//\"/}"
+}
+
+octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+ipv4_range='^'"$octet"'\.'"$octet"'\.'"$octet"'\.'"$octet"'(/(3[0-2]|[12]?[0-9]))?$'
+bad=0
+
+# check <key> <shape regex> <shape words> <what belongs there>
+check() {
+  local key="$1" re="$2" shape="$3" advice="$4" val ex
+  grep -qE "^$key=" "$ENV_FILE" || return 0
+  val="$(env_in "$ENV_FILE" "$key")"
+  ex="$(env_in "$EXAMPLE" "$key")"
+  if [ -z "$val" ]; then
+    echo "blocked: $key= is empty; $advice"
+  elif [ -n "$ex" ] && [ "$val" = "$ex" ]; then
+    echo "blocked: $key=$val is the example value; $advice"
+  elif ! [[ "$val" =~ $re ]]; then
+    echo "blocked: $key=$val is not $shape; $advice"
+  else
+    return 0
+  fi
+  bad=1
+}
+
+check CORE_ZONE_URL '^(https://[^[:space:]]+|/[^[:space:]]+)$' "an https:// URL or an absolute path" \
+  "put the zone repository's address: https:// with no key or token, or an absolute path on this VM"
+check CORE_LAN "$ipv4_range" "an IPv4 address or a.b.c.d/n range" \
+  "put the LAN range shown by ip -4 route"
+check CORE_ADMIN "$ipv4_range" "an IPv4 address or a.b.c.d/n range" \
+  "put the address or range allowed to SSH in, e.g. 10.10.10.0/24"
+
+[ "$bad" -eq 0 ] || exit 1
