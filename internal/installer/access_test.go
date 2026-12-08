@@ -160,3 +160,29 @@ func TestAccessEnvKeyEmptyOrAbsentIsSkipped(t *testing.T) {
 	}
 	wantLines(t, Blockers(in))
 }
+
+// SI-FR-12: an env:KEY whose value equals the example.env value for KEY is a placeholder: no line, and git is never run.
+func TestAccessEnvKeyPlaceholderSkipsCheck(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "args")
+	git := stubGit(t, "echo \"$*\" >> "+log+"\nexit 128")
+	in := envRepo(t, git, "https://192.0.2.10/andrusone/zone.git")
+	in.ExampleEnv = writeExample(t, filepath.Dir(in.EnvFile), "REPO=https://192.0.2.10/andrusone/zone.git\n")
+	wantLines(t, Blockers(in))
+	if _, err := os.Stat(log); err == nil {
+		t.Errorf("git was run for a placeholder; args logged to %s", log)
+	}
+}
+
+// SI-FR-12: an unreadable env:KEY address that is not on github.com gives the check line, not the git-access.sh hint.
+func TestAccessEnvKeyNonGitHubUnreadableGivesCheckHint(t *testing.T) {
+	git := stubGit(t, "echo 'fatal: no such path' >&2\nexit 128")
+	wantLines(t, Blockers(envRepo(t, git, "/srv/zone.git")),
+		"blocked: cannot read /srv/zone.git: fatal: no such path; check the address and that this machine can reach it")
+}
+
+// SI-FR-12: an unreadable env:KEY address on github.com keeps the git-access.sh hint.
+func TestAccessEnvKeyGitHubUnreadableKeepsHint(t *testing.T) {
+	git := stubGit(t, "echo 'fatal: denied' >&2\nexit 128")
+	wantLines(t, Blockers(envRepo(t, git, "https://github.com/o/r.git")),
+		"blocked: cannot read https://github.com/o/r.git: fatal: denied; run machine's git-access.sh --role personal")
+}
