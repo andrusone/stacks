@@ -280,7 +280,7 @@ func TestLoadRepos(t *testing.T) {
 
 // SI-FR-12: a malformed repos entry is a load error on its line, and names the stack's file.
 func TestLoadReposMalformedEntry(t *testing.T) {
-	for _, bad := range []string{`repos = ["acme/tools", "nope"]`, `repos = ["a/b/c"]`, `repos = ["https://github.com/a/b"]`, `repos = "acme/tools"`} {
+	for _, bad := range []string{`repos = ["acme/tools", "nope"]`, `repos = ["a/b/c"]`, `repos = ["https://github.com/a/b"]`, `repos = "acme/tools"`, `repos = ["env:"]`, `repos = ["env:A-B"]`, `repos = ["env:1X"]`} {
 		root := t.TempDir()
 		writeStack(t, root, "qbt", fieldsText("", "")+bad+"\n")
 		msg := loadOnly(t, root)

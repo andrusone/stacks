@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -82,6 +83,7 @@ func loadOne(dir, folder string) (Stack, error) {
 	s.Ports = d.ints("ports")
 	s.NasPaths = d.strs("nas_paths")
 	s.Env = d.strs("env")
+	s.EnvFound = d.envFound("env_found", s.Name, s.Env)
 	s.Repos = d.repos("repos")
 	if d.err != nil {
 		return Stack{}, d.err
@@ -179,6 +181,9 @@ func (d *decoder) strs(key string) []string {
 // repoPattern is one OWNER/REPO: two names of letters, digits, dots, dashes and underscores.
 var repoPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
 
+// envRepoPattern is one env:KEY: the name of a key in the stack's env file (SI-FR-12).
+var envRepoPattern = regexp.MustCompile(`^env:[A-Za-z_][A-Za-z0-9_]*$`)
+
 // repos reads the optional list of OWNER/REPO strings. A missing key gives none; each entry must match repoPattern.
 func (d *decoder) repos(key string) []string {
 	if d.err != nil {
@@ -189,8 +194,26 @@ func (d *decoder) repos(key string) []string {
 	}
 	list := d.strs(key)
 	for _, r := range list {
-		if !repoPattern.MatchString(r) {
-			d.fail(key, "%s entry %q must be OWNER/REPO", key, r)
+		if !repoPattern.MatchString(r) && !envRepoPattern.MatchString(r) {
+			d.fail(key, "%s entry %q must be OWNER/REPO or env:KEY", key, r)
+			return nil
+		}
+	}
+	return list
+}
+
+// envFound reads the optional list of keys the stack fills in itself (SI-FR-13). Each must be a key of env.
+func (d *decoder) envFound(key, stackName string, env []string) []string {
+	if d.err != nil {
+		return nil
+	}
+	if _, ok := d.raw[key]; !ok {
+		return nil
+	}
+	list := d.strs(key)
+	for _, k := range list {
+		if !slices.Contains(env, k) {
+			d.fail(key, "%s key %q is not in env of stack %s", key, k, stackName)
 			return nil
 		}
 	}

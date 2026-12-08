@@ -265,3 +265,23 @@ func snapshot(t *testing.T, roots ...string) []string {
 	}
 	return out
 }
+
+// SI-FR-13: a key in env_found is not missing when the file exists (absent or empty); other keys still are, and
+// with no file every key of env is named, as before.
+func TestBlockersEnvFound(t *testing.T) {
+	in := cleanInput(t)
+	in.Stack.EnvFound = []string{"B"}
+	ex := "example: A=\nB="
+	for file, want := range map[string]string{"A=1\n": "", "A=1\nB=\n": "", "B=\n": "A"} {
+		if err := os.WriteFile(in.EnvFile, []byte(file), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if want == "" {
+			wantLines(t, Blockers(in))
+		} else {
+			wantLines(t, Blockers(in), "blocked: "+in.EnvFile+" has no value for: "+want, ex)
+		}
+	}
+	in.EnvFile = filepath.Join(t.TempDir(), "absent.env")
+	wantLines(t, Blockers(in), "blocked: "+in.EnvFile+" is missing; it must hold: A, B", ex)
+}
