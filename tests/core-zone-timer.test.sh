@@ -54,7 +54,7 @@ out="$(bash "$STEP" plan 2>&1)"
 rc=$?
 set -e
 [ "$rc" -ne 0 ] || fail "plan with no key exits 0"
-[ "$out" = "blocked: no deploy key at $ABSENT; run: bash $WANT_ACCESS" ] || fail "plan with no key printed: $out"
+[ "$out" = "blocked: no deploy key at $ABSENT; run: bash $WANT_ACCESS --key $ABSENT" ] || fail "plan with no key printed: $out"
 set +e
 out="$(bash "$STEP" apply 2>&1)"
 rc=$?
@@ -68,7 +68,7 @@ set -e
 printf 'CORE_ZONE_URL=%s\n' "$GH_URL" > "$CORE_ENV"
 if [ ! -e /var/lib/stacks/core/zone-deploy-key ]; then
   out="$(bash "$STEP" plan 2>&1 || true)"
-  [ "$out" = "blocked: no deploy key at /var/lib/stacks/core/zone-deploy-key; run: bash $WANT_ACCESS" ] \
+  [ "$out" = "blocked: no deploy key at /var/lib/stacks/core/zone-deploy-key; run: bash $WANT_ACCESS --key /var/lib/stacks/core/zone-deploy-key" ] \
     || fail "default key path not used: $out"
 fi
 
@@ -93,8 +93,16 @@ done
 rm -rf "$T/root" "$T/calls"
 write_env "https://github.com/someone/notes" "$ABSENT"
 out="$(bash "$STEP" plan 2>&1 || true)"
-[ "$out" = "blocked: no deploy key at $ABSENT; run: bash $GIT_ACCESS_SH --role prod --deploy-repo someone/notes" ] \
+[ "$out" = "blocked: no deploy key at $ABSENT; run: bash $GIT_ACCESS_SH --role prod --deploy-repo someone/notes --key $ABSENT" ] \
   || fail "https github without .git printed: $out"
+
+# (e) ST567: the blocked line names the key path the timer's unit uses, so the command makes exactly that file.
+write_env "$GH_URL" "/k/z"
+out="$(bash "$STEP" plan 2>&1 || true)"
+case "$out" in
+  *"--deploy-repo andrusone/zone --key /k/z"*) ;;
+  *) fail "CORE_DEPLOY_KEY=/k/z: blocked line does not name --key /k/z: $out" ;;
+esac
 
 write_env "git@github.com:someone/notes.git" "$KEY"
 bash "$STEP" apply > "$T/out" 2>&1 || fail "ssh github apply exits $?: $(cat "$T/out")"
