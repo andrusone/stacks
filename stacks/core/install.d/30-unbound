@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # CORE-FR-04 (ST399): Unbound answers the LAN on the node address and forwards the core zone to BIND on 127.0.0.1:5353.
-# Usage: 30-unbound plan|apply; one would: or done: line per change, then "changes: n". Reads CORE_LAN, CORE_ADDR (optional), CORE_ZONE_FILE from CORE_ENV (default /etc/stacks/core.env), never sourced.
+# Usage: 30-unbound plan|apply; one would: or done: line per change, then "changes: n". Reads CORE_LAN, CORE_ADDR (optional), CORE_ZONE_FILE, CORE_ROLE from CORE_ENV (default /etc/stacks/core.env), never sourced.
 # Node address: CORE_ADDR, else the source of the route to 1.1.1.1. CORE_ROOT prefixes /etc/unbound and /svr/core/data; root commands go through CORE_SUDO. The config is checked before it is written.
 set -euo pipefail
 
@@ -19,16 +19,16 @@ env_value() { local line; line="$(grep -E "^$1=" "$ENV_FILE" | tail -n 1 || true
 lan="$(env_value CORE_LAN)"
 addr="$(env_value CORE_ADDR)"
 file="$(env_value CORE_ZONE_FILE)"; file="${file:-db.core.andrusonline.com}"
-
+role="$(env_value CORE_ROLE)"; role="${role:-primary}"
 octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
 cidr="^($octet\\.){3}$octet/([0-9]|[12][0-9]|3[0-2])\$"
 ipv4="^($octet\\.){3}$octet\$"
 [[ "$lan" =~ $cidr ]] || { echo "error: CORE_LAN must be an IPv4 CIDR such as 10.10.0.0/16, in $ENV_FILE" >&2; exit 1; }
 [ -n "$addr" ] || addr="$(ip -4 route get 1.1.1.1 2> /dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit } }' || true)"
 [[ "$addr" =~ $ipv4 ]] || { echo "error: no node address: set CORE_ADDR in $ENV_FILE" >&2; exit 1; }
-
 root="${CORE_ROOT:-}"
 zone_path="/svr/core/data/zone/$file"
+if [ "$role" = secondary ]; then zone="${file#db.}"; else # CORE-FR-15 (ST591): a secondary holds no zone copy; its zone is the file name without db.
 # In plan, 05-zone has not copied the zone yet: when the env names a zone origin, the three would: lines are the change.
 if ! root_run test -r "$root$zone_path"; then
   [ "$mode" = plan ] && [ -n "$(env_value CORE_ZONE_URL)" ] || { echo "error: no zone file at $zone_path; the 05-zone step copies it" >&2; exit 1; }
@@ -39,13 +39,13 @@ fi
 origin="$(root_run awk '$1 == "$ORIGIN" { print $2; exit }' "$root$zone_path")"
 [ -n "$origin" ] || { echo "error: $zone_path has no \$ORIGIN line" >&2; exit 1; }
 zone="${origin%.}"
+fi
 
 # ST457: the package's file (root-auto-trust-anchor-file.conf) sets the root anchor and unbound refuses a second one, so core.conf sets it only when no other file does.
 anchor=""
 others="$(root_run grep -rlE --include='*.conf' --exclude=core.conf '^[[:space:]]*(auto-)?trust-anchor-file:' "$root/etc/unbound" 2> /dev/null || true)"
 [ -n "$others" ] || anchor='	auto-trust-anchor-file: "/var/lib/unbound/root.key"'
-tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 cat > "$tmp/core.conf" <<EOF
 server:
 	interface: 127.0.0.1

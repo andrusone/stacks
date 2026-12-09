@@ -110,4 +110,16 @@ grep -Fxq '	access-control: 0.0.0.0/0 refuse' "$UNBOUND_CONF" || fail "unbound d
 grep -Fxq '	access-control: 10.10.0.0/16 allow' "$UNBOUND_CONF" || fail "unbound does not allow the LAN"
 ! grep -Fq 'port 5354' "$UNBOUND_CONF" || fail "unbound listens on the transfer port"
 
+# (7) ST591: a secondary has no zone copy, so 30-unbound plans and applies with none, prints no error, and names its zone from CORE_ZONE_FILE.
+noroot; setenv secondary 10.10.0.3
+bash "$UNB_STEP" plan > "$T/plan" 2> "$T/err" || fail "30-unbound plan failed for a secondary with no zone copy"
+[ ! -s "$T/err" ] || fail "30-unbound plan printed an error for a secondary"
+[ "$(tail -n 1 "$T/plan")" = "changes: 3" ] || fail "30-unbound secondary plan did not end changes: 3"
+bash "$UNB_STEP" apply > "$T/apply" 2> "$T/err" || fail "30-unbound apply failed for a secondary with no zone copy"
+[ ! -s "$T/err" ] || fail "30-unbound apply printed an error for a secondary"
+[ "$(tail -n 1 "$T/apply")" = "changes: 3" ] || fail "30-unbound secondary apply did not end changes: 3"
+[ ! -e "$ZONE_COPY" ] || fail "30-unbound wrote a zone copy for a secondary"
+grep -Fxq '	private-domain: "core.andrusonline.com"' "$UNBOUND_CONF" || fail "a secondary's unbound does not name its zone from CORE_ZONE_FILE"
+grep -Fxq '	stub-addr: 127.0.0.1@5353' "$UNBOUND_CONF" || fail "a secondary's stub-zone does not point at BIND"
+
 echo "ok: core-transfer.test"
