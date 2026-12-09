@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# MON-FR-10, MON-FR-11 (OC21 MVP 3, ST586): the backup units and sqlite3. Usage: 50-backup plan|apply
+# Writes monitor-backup.service (root, runs tools/backup.sh into the NAS folder, no Restart) and monitor-backup.timer
+# (daily, Persistent=true), enables the timer, installs sqlite3 with apt when missing. gatus.service is not touched.
+# Prints would:/done: lines and "changes: n". Overrides for tests: STK_UNIT_DIR, MON_SUDO (empty = none), MON_APT_LISTS.
+set -euo pipefail
+
+case "${1:-}" in plan | apply) mode="$1" ;; *) echo "error: 50-backup takes plan or apply" >&2; exit 1 ;; esac
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+TOOL="$(cd "$HERE/../tools" && pwd -P)/backup.sh"
+unit_dir="${STK_UNIT_DIR:-/etc/systemd/system}"
+SUDO="${MON_SUDO-sudo}"
+sudo_n=; [ "$mode" = plan ] && [ "$SUDO" = sudo ] && sudo_n=-n  # as in 20-unit: plan asks the default sudo with -n
+root_run() { if [ -n "$sudo_n" ]; then "$SUDO" -n "$@"; else ${SUDO:+"$SUDO"} "$@"; fi; }
+[ "$mode" = plan ] && [ "$SUDO" = sudo ] && ! "$SUDO" -n true 2> /dev/null && { echo "blocked: needs sudo to read $unit_dir" >&2; exit 1; }
+
+service() {
+  printf '%s\n' '[Unit]' 'Description=Back up the monitor stack to the NAS' 'RequiresMountsFor=/svr /nas/cloud-backup' '' \
+    '[Service]' 'Type=oneshot' "ExecStart=$TOOL /svr/monitor /nas/cloud-backup/services/monitor"
+}
+timer() {
+  printf '%s\n' '[Unit]' 'Description=Run the monitor backup every day' '' '[Timer]' 'OnCalendar=daily' 'Persistent=true' '' \
+    '[Install]' 'WantedBy=timers.target'
+}
+
+n=0; reload=0
+# write_unit NAME FUNCTION: unit_dir/NAME must equal the text FUNCTION prints; one that differs is one change.
+write_unit() {
+  local path="$unit_dir/$1"
+  if root_run test -f "$path" && "$2" | root_run cmp -s - "$path"; then return 0; fi
+  n=$((n + 1)); reload=1
+  if [ "$mode" = plan ]; then echo "would: write unit $path"; return 0; fi
+  "$2" | root_run tee "$path" > /dev/null
+  echo "done: write unit $path"
+}
+
+# sqlite3 counts as installed when dpkg says so. The apt index is refreshed first when no list is recent (a fresh VM has none).
+APT_LISTS="${MON_APT_LISTS-/var/lib/apt/lists}"
+if [ "$(dpkg-query -W -f "\${Status}" sqlite3 2> /dev/null || true)" != "install ok installed" ]; then
+  n=$((n + 1))
+  if [ "$mode" = plan ]; then echo "would: install sqlite3"; else
+    [ -n "$(find "$APT_LISTS" -maxdepth 1 -name '*_Packages*' -mmin -1440 -print -quit 2> /dev/null)" ] \
+      || root_run env DEBIAN_FRONTEND=noninteractive apt-get update > /dev/null
+    root_run env DEBIAN_FRONTEND=noninteractive apt-get install -y sqlite3 > /dev/null
+    echo "done: install sqlite3"
+  fi
+fi
+
+write_unit monitor-backup.service service
+write_unit monitor-backup.timer timer
+if [ "$reload" = 1 ] && [ "$mode" = apply ]; then root_run systemctl daemon-reload; fi
+# The timer is one change until it is both enabled and active.
+if ! { systemctl is-enabled --quiet monitor-backup.timer && systemctl is-active --quiet monitor-backup.timer; } 2> /dev/null; then
+  n=$((n + 1))
+  if [ "$mode" = plan ]; then echo "would: enable monitor-backup.timer"; else
+    root_run systemctl enable --now monitor-backup.timer > /dev/null
+    echo "done: enable monitor-backup.timer"
+  fi
+fi
+echo "changes: $n"

@@ -17,6 +17,8 @@ mkdir -p "$STK_UNIT_DIR" "$T/bin" && printf '#!/bin/sh\nexit 0\n' > "$T/bin/syst
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/chown" && chmod +x "$T/bin/chown"
 # The check steps see the same stubs: systemctl above, and an ss that reports 8080 listening.
 printf '%s\n' '#!/bin/sh' 'echo "LISTEN 0 4096 0.0.0.0:8080 0.0.0.0:*"' > "$T/bin/ss" && chmod +x "$T/bin/ss"
+# 50-backup asks dpkg whether sqlite3 is installed; it is, as far as this test is concerned, so no apt runs on a host without it.
+printf '%s\n' '#!/bin/sh' 'echo "install ok installed"' > "$T/bin/dpkg-query" && chmod +x "$T/bin/dpkg-query"
 # The listen step sees gatus active, its LAN rule in ufw and a /health that says UP, so apply has nothing to change and calls no real ufw or curl.
 # shellcheck disable=SC2016 # the stub scripts read $1 at run time
 printf '%s\n' '#!/bin/sh' 'case "$1" in status) echo "8080/tcp ALLOW 10.10.0.0/16";; esac' > "$T/bin/ufw" && printf '%s\n' '#!/bin/sh' 'echo UP' > "$T/bin/curl" && chmod +x "$T/bin/ufw" "$T/bin/curl"
@@ -25,7 +27,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 has() { grep -Fxq -- "$2" "$1" || fail "$1 lacks line: $2"; }
 
 # (1) The folder: stack.toml fields, a comment-only example.env, executable steps, and the two folders with only .gitkeep.
-for line in 'name = "monitor"' 'user = "monitor"' 'units = ["gatus.service"]' 'ports = [8080]' 'nas_paths = []' 'env = []'; do
+for line in 'name = "monitor"' 'user = "monitor"' 'units = ["gatus.service", "monitor-backup.service", "monitor-backup.timer"]' 'ports = [8080]' 'nas_paths = ["/nas/cloud-backup/services/monitor"]' 'env = []'; do
   has "$M/stack.toml" "$line"
 done
 grep -Eq '^meaning = ".+"' "$M/stack.toml" || fail "stack.toml lacks a meaning"
@@ -54,7 +56,7 @@ if bash "$M/install" > /dev/null 2>&1; then fail "install accepted no argument";
 # (4) install over a copy: steps run in name order with the argument, lines print, changes sum, a failing step stops it.
 C="$T/copy"
 cp -r "$M" "$C"
-rm "$C/install.d/10-gatus" "$C/install.d/20-unit" "$C/install.d/30-config" "$C/install.d/40-listen" # the copy runs only the test's own steps
+rm "$C/install.d/10-gatus" "$C/install.d/20-unit" "$C/install.d/30-config" "$C/install.d/40-listen" "$C/install.d/50-backup" # the copy runs only the test's own steps
 # shellcheck disable=SC2016 # the step scripts print $1 literally
 printf '%s\n' '#!/usr/bin/env bash' 'echo "b: $1"' 'echo "changes: 2"' > "$C/install.d/20-b"
 # shellcheck disable=SC2016
