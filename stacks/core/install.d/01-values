@@ -90,16 +90,16 @@ check() {
   bad=1
 }
 
-check CORE_ZONE_URL '^(https://[^[:space:]]+|/[^[:space:]]+)$' "an https:// URL or an absolute path" \
+# CORE-FR-14 (ST587): CORE_ROLE is primary (default, or blank) or secondary; CORE_PEER is another node's IPv4 address, required for a secondary. CORE-FR-15 (ST590): a secondary's blank CORE_ZONE_URL is not an error.
+role="$(env_in "$ENV_FILE" CORE_ROLE)"
+[ -n "$role" ] || role=primary
+[ "$role" = secondary ] && [ -z "${R[CORE_ZONE_URL]:-}" ] || check CORE_ZONE_URL '^(https://[^[:space:]]+|/[^[:space:]]+)$' "an https:// URL or an absolute path" \
   "put the zone repository's address: https:// with no key or token, or an absolute path on this VM"
 check CORE_LAN "$ipv4_range" "an IPv4 address or a.b.c.d/n range" \
   "put the LAN range shown by ip -4 route"
 check CORE_ADMIN "$ipv4_range" "an IPv4 address or a.b.c.d/n range" \
   "put the address or range allowed to SSH in, e.g. 10.10.10.0/24"
 
-# CORE-FR-14 (ST587): CORE_ROLE is primary (default, or blank) or secondary; CORE_PEER is another node's IPv4 address, required for a secondary.
-role="$(env_in "$ENV_FILE" CORE_ROLE)"
-[ -n "$role" ] || role=primary
 peer="$(env_in "$ENV_FILE" CORE_PEER)"
 own="$(ip -4 -o addr 2> /dev/null | awk '{ sub(/\/.*/, "", $4); print $4 }' || true)"
 if [ "$role" != primary ] && [ "$role" != secondary ]; then
