@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# MON-FR-08 to MON-FR-11 (OC21 MVP 3, ST584): one monitor backup run.
+# MON-FR-08 to MON-FR-11 (OC21 MVP 3, ST584, ST585): one monitor backup run.
 # Usage: backup.sh [DATA_DIR [TARGET_DIR]]. DATA_DIR defaults to /svr/monitor, TARGET_DIR to
 # /nas/cloud-backup/services/monitor. DATA_DIR holds config/config.yaml, config/storage.yaml and data/data.db.
-# The database is copied with sqlite3 .backup (never cp of the live file), then the archive
-# monitor-<UTC>.tar.gz holds exactly config.yaml, storage.yaml and data.db, with its .sha256 beside it.
-# Prints one "done:" line with the archive path. Rough on purpose (ST584): no .part, no trap, no retention.
+# The database is copied with sqlite3 .backup (never cp of the live file). The archive is written as
+# .<name>.part and renamed only when whole; its .sha256 is written the same way and renamed last.
+# A name that already exists is never overwritten: the run prints one "blocked:" line and stops.
+# Prints one "done:" line with the archive path.
 set -euo pipefail
 
 data="${1:-/svr/monitor}"
@@ -21,13 +22,29 @@ done
 
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 name="monitor-$stamp.tar.gz"
-stage="$(mktemp -d)"
+final="$target/$name"
+sidecar="$final.sha256"
+part="$target/.$name.part"
+sidecar_part="$target/.$name.sha256.part"
+stage=""
+cleanup() {
+  rm -f -- "$part" "$sidecar_part"
+  if [ -n "$stage" ]; then rm -rf -- "$stage"; fi
+}
+trap cleanup EXIT
 
+if [ -e "$final" ] || [ -e "$sidecar" ]; then
+  echo "blocked: $final already exists; not overwritten"
+  exit 1
+fi
+
+stage="$(mktemp -d)"
 cp -- "$cfg" "$stage/config.yaml"
 cp -- "$storage" "$stage/storage.yaml"
 sqlite3 "$db" ".backup '$stage/data.db'"
-tar -C "$stage" -czf "$target/$name" config.yaml storage.yaml data.db
-(cd "$target" && sha256sum "$name" > "$name.sha256")
-rm -rf -- "$stage"
+tar -C "$stage" -czf "$part" config.yaml storage.yaml data.db
+printf '%s  %s\n' "$(sha256sum "$part" | cut -d' ' -f1)" "$name" > "$sidecar_part"
+mv -- "$part" "$final"
+mv -- "$sidecar_part" "$sidecar"
 
-echo "done: $target/$name"
+echo "done: $final"

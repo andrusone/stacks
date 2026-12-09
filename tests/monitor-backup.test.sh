@@ -17,6 +17,7 @@ W=""
 cleanup() {
   exec 3>&- 2> /dev/null || true
   [ -n "$W" ] && kill "$W" 2> /dev/null || true
+  chmod -R u+w "$T" 2> /dev/null || true
   rm -rf "$T"
 }
 trap cleanup EXIT
@@ -78,4 +79,59 @@ cmp -s "$D/config/storage.yaml" "$x/storage.yaml" || fail "storage.yaml in the a
 [ -f "$archive.sha256" ] || fail "no $name.sha256 beside the archive"
 (cd "$D/target" && sha256sum -c "$name.sha256" > /dev/null) || fail "sha256sum -c does not pass on $name.sha256"
 
-echo "PASS: monitor-backup (archive $name, 500 rows, members config.yaml storage.yaml data.db, sidecar ok)"
+# ST585 (MB-2): a failed or repeated run leaves no .part, no archive without its sidecar, and never
+# changes the archive that was already in the folder.
+good="$T/good.tar.gz"
+good_side="$T/good.sha256"
+cp -p -- "$archive" "$good"
+cp -p -- "$archive.sha256" "$good_side"
+
+assert_clean() {
+  local left a
+  left="$(find "$D/target" -name '*.part' -print)"
+  [ -z "$left" ] || fail "$1: a .part is left behind: $left"
+  for a in "$D"/target/monitor-*.tar.gz; do
+    [ -f "$a.sha256" ] || fail "$1: $(basename "$a") has no sidecar"
+  done
+  cmp -s "$good" "$archive" || fail "$1: the earlier archive changed"
+  cmp -s "$good_side" "$archive.sha256" || fail "$1: the earlier sidecar changed"
+}
+
+# A date stub pins the run's stamp: a fresh name for (a) to (c), so no run can overwrite the earlier archive by chance.
+mkdir "$T/datestub"
+printf '#!/usr/bin/env bash\ncat "%s"\n' "$T/stamp" > "$T/datestub/date"
+chmod +x "$T/datestub/date"
+printf '%s\n' 20991231T235959Z > "$T/stamp"
+
+# (a) the target is read-only
+chmod a-w "$D/target"
+if PATH="$T/datestub:$PATH" bash "$SCRIPT" "$D" "$D/target" > "$T/ro.out" 2> "$T/ro.err"; then fail "read-only target: backup exited zero"; fi
+chmod u+w "$D/target"
+assert_clean "read-only target"
+
+# (b) the target is missing
+mv "$D/target" "$T/target.away"
+if PATH="$T/datestub:$PATH" bash "$SCRIPT" "$D" "$D/target" > "$T/miss.out" 2> "$T/miss.err"; then fail "missing target: backup exited zero"; fi
+mv "$T/target.away" "$D/target"
+assert_clean "missing target"
+
+# (c) tar fails after writing half an archive to its output
+mkdir "$T/stub"
+cat > "$T/stub/tar" <<'EOF'
+#!/usr/bin/env bash
+printf half > "$4"
+exit 1
+EOF
+chmod +x "$T/stub/tar"
+if PATH="$T/stub:$T/datestub:$PATH" bash "$SCRIPT" "$D" "$D/target" > "$T/tar.out" 2> "$T/tar.err"; then fail "failing tar: backup exited zero"; fi
+assert_clean "failing tar"
+
+# (d) a second run with the same timestamp stops with one blocked: line and overwrites nothing
+stamp_again="${name#monitor-}"
+stamp_again="${stamp_again%.tar.gz}"
+printf '%s\n' "$stamp_again" > "$T/stamp"
+if PATH="$T/datestub:$PATH" bash "$SCRIPT" "$D" "$D/target" > "$T/again.out" 2> "$T/again.err"; then fail "same timestamp: backup exited zero"; fi
+[ "$(grep -c '^blocked: ' "$T/again.out")" = 1 ] || fail "same timestamp: want one blocked: line, got: $(cat "$T/again.out")"
+assert_clean "same timestamp"
+
+echo "PASS: monitor-backup (archive $name, 500 rows, members config.yaml storage.yaml data.db, sidecar ok; read-only, missing, failing tar and same-timestamp runs leave the earlier archive whole)"
