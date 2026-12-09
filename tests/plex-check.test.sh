@@ -29,11 +29,19 @@ case "$1" in
   *) echo "stub: unexpected systemctl $*" >&2; exit 1 ;;
 esac
 STUB
-# curl: answers when $STUB_DIR/identity exists.
+# curl: answers when $STUB_DIR/identity exists. /:/prefs (ST598) prints $STUB_DIR/prefs as id=value Setting elements, or fails when it is absent.
 cat > "$T/bin/curl" <<'STUB'
 #!/usr/bin/env bash
 echo "curl $*" >> "$STUB_DIR/calls"
-[ -f "$STUB_DIR/identity" ]
+case "$*" in
+  *"/:/prefs"*)
+    [ -f "$STUB_DIR/prefs" ] || exit 7
+    echo '<MediaContainer size="0">'
+    while IFS='=' read -r id val; do printf '<Setting id="%s" value="%s" />\n' "$id" "$val"; done < "$STUB_DIR/prefs"
+    echo '</MediaContainer>'
+    ;;
+  *) [ -f "$STUB_DIR/identity" ] ;;
+esac
 STUB
 # ufw: prints $STUB_DIR/ufw, which is the status text.
 cat > "$T/bin/ufw" <<'STUB'
@@ -58,7 +66,7 @@ chmod +x "$T"/bin/*
 
 # healthy: every part is in place. Each case below breaks one part.
 healthy() {
-  rm -rf "$T/root" "$T/calls" "$T/dpkg" "$T/enabled" "$T/active" "$T/identity" "$T/ufw" "$T/findmnt"
+  rm -rf "$T/root" "$T/calls" "$T/dpkg" "$T/enabled" "$T/active" "$T/identity" "$T/ufw" "$T/findmnt" "$T/prefs"
   : > "$T/calls"
   echo 'install ok installed 1.43.5.11029-6bf8af3f0' > "$T/dpkg"
   printf '%s\n' plexmediaserver.service kometa.timer > "$T/enabled"
@@ -71,6 +79,9 @@ healthy() {
   printf '#!/bin/sh\n' > "$T/root/opt/plex/kometa/current/venv/bin/python"
   chmod +x "$T/root/opt/plex/kometa/current/venv/bin/python"
   : > "$T/root/svr/plex/config/kometa.yml"
+  mkdir -p "$T/root/svr/plex/data/Plex Media Server"
+  printf '<Preferences PlexOnlineToken="token-for-test-only" />\n' > "$T/root/svr/plex/data/Plex Media Server/Preferences.xml"
+  printf '%s\n' 'autoEmptyTrash=0' 'PublishServerOnPlexOnlineKey=0' 'LanNetworksBandwidth=10.10.0.0/16' 'FriendlyName=Andrus Plex' > "$T/prefs"
 }
 # run <check file>: sets rc to the exit status and out to everything it printed.
 run() { rc=0; out="$(bash "$CHECK/$1" 2>&1)" || rc=$?; }
@@ -81,7 +92,7 @@ expect_fail() {
   if [ -n "${2:-}" ]; then printf '%s\n' "$out" | grep -Fq -- "$2" || fail "$1: the line does not say '$2'"; fi
 }
 
-PARTS="10-package 20-units 30-identity 40-kometa 50-firewall 60-folders"
+PARTS="10-package 20-units 30-identity 40-kometa 50-firewall 60-folders 70-settings"
 
 # (1) Each file is small, executable and shellcheck-clean.
 for f in $PARTS; do
@@ -107,6 +118,7 @@ break_part() {
     40-kometa) rm -f "$T/root/svr/plex/config/kometa.yml" ;;
     50-firewall) echo 'Status: inactive' > "$T/ufw" ;;
     60-folders) echo /nas/plex > "$T/findmnt" ;;
+    70-settings) sed -i 's/^autoEmptyTrash=0$/autoEmptyTrash=1/' "$T/prefs" ;;
   esac
 }
 for f in $PARTS; do
@@ -141,6 +153,12 @@ healthy; rm -f "$T/findmnt"; run 60-folders
 expect_fail "no mount found" "cannot find"
 healthy; echo /nasty > "$T/findmnt"; run 60-folders
 [ "$rc" -eq 0 ] && [ -z "$out" ] || fail "a mount named /nasty counted as under /nas"
+healthy; sed -i 's/^autoEmptyTrash=0$/autoEmptyTrash=1/' "$T/prefs"; run 70-settings
+expect_fail "EmptyTrash on" "not ok: autoEmptyTrash is 1, want 0"
+healthy; rm -f "$T/prefs"; run 70-settings
+expect_fail "Plex does not answer" "does not answer with its token"
+healthy; rm -f "$T/root/svr/plex/data/Plex Media Server/Preferences.xml"; run 70-settings
+expect_fail "no token" "no Plex token"
 healthy; PLEX_SUDO="wrap -n" bash "$CHECK/50-firewall" > /dev/null 2>&1
 grep -Fxq 'wrap ufw status' "$T/calls" || fail "PLEX_SUDO='wrap -n' did not run ufw through the wrapper"
 healthy; run 50-firewall

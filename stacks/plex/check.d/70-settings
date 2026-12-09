@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# PLEX-FR-08 (ST598): Plex's settings read back through its local API, EmptyTrash first: autoEmptyTrash 0, Remote Access (PublishServerOnPlexOnlineKey) 0, LAN Networks, the friendly name.
+# One "not ok: <key> is <value>, want <value>" line per wrong setting and exit 1; a setting that cannot be read is one "not ok:" line. Nothing and exit 0 otherwise.
+# The token is read as 25-settings reads it, with PLEX_ROOT, PLEX_SUDO and PLEX_API, and is never printed.
+set -uo pipefail
+
+api="${PLEX_API-http://127.0.0.1:32400}"
+prefs="${PLEX_ROOT-}/svr/plex/data/Plex Media Server/Preferences.xml"
+read -ra sudo_words <<< "${PLEX_SUDO-sudo}"
+token="$("${sudo_words[@]+"${sudo_words[@]}"}" sed -n 's/.* PlexOnlineToken="\([^"]*\)".*/\1/p' "$prefs" 2> /dev/null | head -n 1 || true)"
+if [ -z "$token" ]; then
+  echo "not ok: no Plex token in Preferences.xml, so the settings cannot be read"
+  exit 1
+fi
+xml="$(curl -fsS -K <(printf 'header = "X-Plex-Token: %s"\n' "$token") "$api/:/prefs" 2> /dev/null || true)"
+if [ -z "$xml" ]; then
+  echo "not ok: Plex does not answer with its token on $api, so the settings cannot be read"
+  exit 1
+fi
+
+# value_of ID: the value attribute of setting ID in the /:/prefs XML, or nothing.
+value_of() { printf '%s\n' "$xml" | grep -o "<Setting [^>]*id=\"$1\"[^>]*" | head -n 1 | grep -o ' value="[^"]*"' | head -n 1 | sed -E 's/^ value="(.*)"$/\1/' || true; }
+
+bad=0
+# check_pref ID WANT: one not ok line when Plex's value of ID is not WANT.
+check_pref() {
+  local have
+  have="$(value_of "$1")"
+  if [ "$have" != "$2" ]; then
+    echo "not ok: $1 is $have, want $2"
+    bad=1
+  fi
+}
+check_pref autoEmptyTrash 0
+check_pref PublishServerOnPlexOnlineKey 0
+check_pref LanNetworksBandwidth 10.10.0.0/16
+check_pref FriendlyName "Andrus Plex"
+exit "$bad"

@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# PLEX-FR-08 (ST598): the plex stack's install step 25-settings: four Plex settings through its local API, each read first and written only when it differs.
+# Usage: 25-settings plan|apply. Prints would: or done: per setting that differs, one note: when Plex has no token or does not answer, and ends "changes: n".
+# Settings: autoEmptyTrash (Empty trash automatically after every scan) 0, PublishServerOnPlexOnlineKey (Remote Access) 0, LanNetworksBandwidth (LAN Networks) 10.10.0.0/16, FriendlyName "Andrus Plex".
+# The token is PlexOnlineToken from Preferences.xml: it goes to curl in a config, never in argv or output. PLEX_ROOT (default empty) is the prefix of /svr, so tests use a temp folder.
+# PLEX_SUDO (default sudo, several words, empty means none) reads Preferences.xml, which is plex's (ST430). PLEX_API (default http://127.0.0.1:32400) is Plex's address.
+set -euo pipefail
+
+case "${1:-}" in
+  plan | apply) mode="$1" ;;
+  *) echo "error: 25-settings takes plan or apply" >&2; exit 1 ;;
+esac
+
+fail() { echo "error: $*" >&2; exit 1; }
+
+api="${PLEX_API-http://127.0.0.1:32400}"
+prefs="${PLEX_ROOT-}/svr/plex/data/Plex Media Server/Preferences.xml"
+read -ra sudo_words <<< "${PLEX_SUDO-sudo}"
+sudo_n=; [ "$mode" = plan ] && [ "${sudo_words[0]:-}" = sudo ] && [[ " ${sudo_words[*]} " != *" -n "* ]] && sudo_n=-n  # a plan never waits for a sudo password
+as_root() { if [ -n "$sudo_n" ]; then "${sudo_words[@]}" -n "$@"; else "${sudo_words[@]+"${sudo_words[@]}"}" "$@"; fi; }
+
+token="$(as_root sed -n 's/.* PlexOnlineToken="\([^"]*\)".*/\1/p' "$prefs" 2> /dev/null | head -n 1 || true)"
+auth() { printf 'header = "X-Plex-Token: %s"\n' "$token"; }
+xml=""
+if [ -n "$token" ]; then xml="$(curl -fsS -K <(auth) "$api/:/prefs" 2> /dev/null || true)"; fi
+
+# value_of ID: the value attribute of setting ID in the /:/prefs XML on stdin, or nothing.
+value_of() { grep -o "<Setting [^>]*id=\"$1\"[^>]*" | head -n 1 | grep -o ' value="[^"]*"' | head -n 1 | sed -E 's/^ value="(.*)"$/\1/' || true; }
+
+n=0
+# want_pref ID WANT LABEL: when Plex reads ID differently, plan says would: and apply sets it with a PUT and says done:.
+want_pref() {
+  local have
+  have="$(value_of "$1" <<< "$xml")"
+  if [ "$have" = "$2" ]; then return 0; fi
+  n=$((n + 1))
+  if [ "$mode" = plan ]; then
+    echo "would: set $3 ($1) to $2"
+    return 0
+  fi
+  curl -fsS -X PUT -G -K <(auth) --data-urlencode "$1=$2" "$api/:/prefs" > /dev/null 2>&1 || fail "could not set $1"
+  echo "done: set $3 ($1) to $2"
+}
+
+if [ -z "$token" ]; then
+  echo "note: no Plex token in Preferences.xml (not claimed yet, or not readable), so no setting is set"
+elif [ -z "$xml" ]; then
+  echo "note: Plex does not answer on $api with its token yet, so no setting is set"
+else
+  want_pref autoEmptyTrash 0 "empty trash automatically after every scan"
+  want_pref PublishServerOnPlexOnlineKey 0 "Remote Access"
+  want_pref LanNetworksBandwidth 10.10.0.0/16 "LAN Networks"
+  want_pref FriendlyName "Andrus Plex" "the friendly name"
+fi
+
+echo "changes: $n"
