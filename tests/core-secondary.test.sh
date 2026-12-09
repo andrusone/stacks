@@ -88,4 +88,17 @@ step 05-zone plan
 if [ "$RC" -eq 0 ] || ! grep -q 'CORE_ZONE_URL is not set' <<< "$OUT"; then fail "primary blank zone URL is not an error at 05-zone: $OUT"; fi
 [ ! -s "$T/calls" ] || fail "primary blank zone URL ran a command: $(cat "$T/calls")"
 
+# (e) Install level: 01-values does not block a secondary's blank zone URL, and still blocks a primary's. A secondary with a
+# non-blank unusable URL is still blocked: only the blank value is excused.
+printf 'CORE_ROLE=secondary\nCORE_PEER=192.0.2.2\nCORE_ZONE_URL=\n' > "$CORE_ENV"
+step 01-values plan
+[ "$RC" -eq 0 ] || fail "01-values plan as secondary with a blank zone URL exits $RC: $OUT"
+if grep -q '^blocked: CORE_ZONE_URL' <<< "$OUT"; then fail "01-values as secondary blocks a blank zone URL: $OUT"; fi
+printf 'CORE_ROLE=secondary\nCORE_PEER=192.0.2.2\nCORE_ZONE_URL=not-a-url\n' > "$CORE_ENV"
+step 01-values plan
+if [ "$RC" -eq 0 ] || ! grep -q '^blocked: CORE_ZONE_URL=not-a-url is not' <<< "$OUT"; then fail "01-values as secondary with a bad zone URL is not blocked: $OUT"; fi
+printf 'CORE_ROLE=primary\nCORE_ZONE_URL=\n' > "$CORE_ENV"
+step 01-values plan
+if [ "$RC" -eq 0 ] || ! grep -q '^blocked: CORE_ZONE_URL= is empty' <<< "$OUT"; then fail "01-values as primary with a blank zone URL is not blocked: $OUT"; fi
+
 echo "ok core-secondary"
