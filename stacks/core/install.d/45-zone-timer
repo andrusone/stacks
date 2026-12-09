@@ -21,6 +21,12 @@ env_value() {
   line="${line#"$1="}"
   printf '%s\n' "${line//\"/}"
 }
+# CORE-FR-15 (ST590): a secondary holds no zone origin: no timer, and no deploy key to check or name.
+if [ "$(env_value CORE_ROLE)" = secondary ]; then
+  echo "note: this node is a secondary and holds no zone origin"
+  echo "changes: 0"
+  exit 0
+fi
 key="$(env_value CORE_DEPLOY_KEY)"
 key="${key:-/var/lib/stacks/core/zone-deploy-key}"
 # ST561: the zone's address decides how it is pulled. A github.com address (https, ssh:// or git@) is the one repository the
