@@ -30,7 +30,7 @@ func withRepos(t *testing.T, git string, repos ...string) BlockerInput {
 	return in
 }
 
-const denied = "blocked: cannot read acme/tools: fatal: repository 'https://github.com/acme/tools/' not found; run machine's git-access.sh --role personal"
+const denied = "blocked: cannot read acme/tools: fatal: repository 'https://github.com/acme/tools/' not found; run machine's git-access.sh --role personal --skip repo,repos"
 
 // SI-FR-12: a git that cannot read the repo gives one blocked line with git's own last error line.
 func TestAccessUnreadableRepoGivesOneBlockedLine(t *testing.T) {
@@ -65,8 +65,8 @@ func TestAccessOnlyUnreadableReposAreNamedInOrder(t *testing.T) {
 	git := stubGit(t, "case \"$2\" in *bad*) echo 'fatal: no such repo' >&2; exit 128;; esac\nexit 0")
 	in := withRepos(t, git, "acme/ok", "acme/bad", "acme/fine", "acme/bad2")
 	wantLines(t, Blockers(in),
-		"blocked: cannot read acme/bad: fatal: no such repo; run machine's git-access.sh --role personal",
-		"blocked: cannot read acme/bad2: fatal: no such repo; run machine's git-access.sh --role personal",
+		"blocked: cannot read acme/bad: fatal: no such repo; run machine's git-access.sh --role personal --skip repo,repos",
+		"blocked: cannot read acme/bad2: fatal: no such repo; run machine's git-access.sh --role personal --skip repo,repos",
 	)
 }
 
@@ -90,7 +90,7 @@ func TestAccessPlanPassesRepos(t *testing.T) {
 	cfg := Config{SvrDir: "/svr", EnvDir: t.TempDir(), CloneDir: t.TempDir(), MountsPath: writeMounts(t),
 		UserExists: func(string) bool { return true }}
 	got := Plan(cfg, s, nil)
-	want := "blocked: cannot read acme/tools: fatal: denied; run machine's git-access.sh --role personal"
+	want := "blocked: cannot read acme/tools: fatal: denied; run machine's git-access.sh --role personal --skip repo,repos"
 	if !got.Blocked || !hasLinePrefix(got.Lines, want) {
 		t.Errorf("blocked %v, lines %q; want %q among them", got.Blocked, got.Lines, want)
 	}
@@ -184,5 +184,5 @@ func TestAccessEnvKeyNonGitHubUnreadableGivesCheckHint(t *testing.T) {
 func TestAccessEnvKeyGitHubUnreadableKeepsHint(t *testing.T) {
 	git := stubGit(t, "echo 'fatal: denied' >&2\nexit 128")
 	wantLines(t, Blockers(envRepo(t, git, "https://github.com/o/r.git")),
-		"blocked: cannot read https://github.com/o/r.git: fatal: denied; run machine's git-access.sh --role personal")
+		"blocked: cannot read https://github.com/o/r.git: fatal: denied; run machine's git-access.sh --role personal --skip repo,repos")
 }

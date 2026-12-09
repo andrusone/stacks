@@ -48,7 +48,7 @@ func isPlaceholder(repo, addr, exampleEnv string) bool {
 // addresses get a plain check instead.
 func accessHint(addr string) string {
 	if onGitHub(addr) {
-		return "run machine's git-access.sh --role personal"
+		return "run machine's git-access.sh --role personal --skip repo,repos"
 	}
 	return "check the address and that this machine can reach it"
 }
