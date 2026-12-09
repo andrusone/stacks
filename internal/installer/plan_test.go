@@ -222,6 +222,7 @@ func TestPlanStepExitingOneWithoutBlockedLineIsBlocked(t *testing.T) {
 	got := Plan(f.cfg, f.stack, f.installed)
 	wantLines(t, got.Lines,
 		"blocked: install plan failed: error: disk full",
+		"cause: more detail",
 		"changes: 0",
 	)
 	if !got.Blocked {
