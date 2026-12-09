@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # PLEX-FR-09 (ST599): the plex stack's install step 22-claim: an unclaimed server is claimed once with PLEX_CLAIM through Plex's local claim call.
 # Usage: 22-claim plan|apply. A claimed server (Preferences.xml holds a PlexOnlineToken) ends changes: 0 whatever PLEX_CLAIM says.
-# An unclaimed server with a blank, placeholder or refused claim prints one blocked: line naming the fix and ends changes: 0, nothing changed.
+# An unclaimed server with a blank, placeholder or refused claim prints one blocked: line naming the fix, ends changes: 0, exits 1 and changes nothing.
 # Plan says would: claim the server; apply claims it and says done:. Plex writes the account token into its own Preferences.xml; this step
 # never prints it or writes it anywhere else. The claim token is read from the environment, else PLEX_ENV (default /etc/stacks/plex.env).
 # PLEX_ROOT, PLEX_SUDO and PLEX_API are as in 25-settings; the claim URL goes to curl in a config, never in argv.
@@ -30,12 +30,12 @@ as_root() { if [ -n "$sudo_n" ]; then "${sudo_words[@]}" -n "$@"; else "${sudo_w
 # account_token: the PlexOnlineToken in Preferences.xml, or nothing. It is only ever compared with "", never printed.
 account_token() { as_root sed -n 's/.* PlexOnlineToken="\([^"]*\)".*/\1/p' "$prefs" 2> /dev/null | head -n 1 || true; }
 
-# blocked: the one line for an unclaimed server whose claim cannot be used. It names the fix; nothing is changed, so the total is 0 (exit 0,
-# so the steps after it still plan and apply as they do without a claim).
+# blocked: the one line for an unclaimed server whose claim cannot be used. It names the fix; nothing is changed, so the total is 0. It exits 1
+# (as core's blocked: lines do, SI-FR-05), so the install stops before the steps after it.
 blocked() {
   echo "blocked: this server is not claimed and PLEX_CLAIM is blank, a placeholder or expired: make a claim token at plex.tv/claim (valid four minutes), put it in $env_file as PLEX_CLAIM, then rerun"
   echo "changes: 0"
-  exit 0
+  exit 1
 }
 
 if [ -n "$(account_token)" ]; then

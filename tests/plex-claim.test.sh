@@ -110,7 +110,7 @@ run apply; all+="$out"
 for claim in "" "claim-placeholder" "claim-expired"; do
   unclaimed; set_claim "$claim"
   run apply; all+="$out"
-  [ "$rc" -eq 0 ] && [ "$(printf '%s\n' "$out" | grep -c .)" -eq 2 ] && [ "$(last)" = "changes: 0" ] || fail "claim '$claim': apply rc $rc, want one blocked line and changes: 0, got '$out'"
+  [ "$rc" -eq 1 ] && [ "$(printf '%s\n' "$out" | grep -c .)" -eq 2 ] && [ "$(last)" = "changes: 0" ] || fail "claim '$claim': apply rc $rc, want one blocked line and changes: 0, got '$out'"
   printf '%s\n' "$out" | head -n 1 | grep -q '^blocked: .*plex\.tv/claim' || fail "claim '$claim': not a blocked line naming the fix: '$out'"
   has_token && fail "claim '$claim': a token was written"
   if [ "$claim" = "" ] || [ "$claim" = "claim-placeholder" ]; then

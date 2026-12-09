@@ -37,7 +37,7 @@ mkenv() { # mkenv <stack>: writes $T/<stack>.env
     core) printf 'CORE_ROLE=primary\nCORE_PEER=10.10.0.3\nCORE_ZONE_URL=%s\nCORE_LAN=10.10.0.0/16\nCORE_ADMIN=10.10.0.9\nCORE_ADDR=10.10.0.2\n' "$T/zone.git" > "$env"
       # ST542: the zone-sync timer needs its deploy key to exist (45-zone-timer); a placeholder file stands in for the registered key.
       : > "$T/deploy-key" && printf 'CORE_DEPLOY_KEY=%s\n' "$T/deploy-key" >> "$env" ;;
-    plex) printf 'PLEX_CLAIM=claim-placeholder\nTMDB_API_KEY=placeholder\nMDBLIST_API_KEY=placeholder\nRADARR_URL=http://192.0.2.30:7878\nRADARR_API_KEY=placeholder\n' > "$env" ;;
+    plex) printf 'PLEX_CLAIM=fixture-claim\nTMDB_API_KEY=placeholder\nMDBLIST_API_KEY=placeholder\nRADARR_URL=http://192.0.2.30:7878\nRADARR_API_KEY=placeholder\n' > "$env" ;;
     qbt) printf 'MULLVAD_ACCOUNT=placeholder-mullvad-account\nQBT_ADMIN=10.10.0.0/16\n' > "$env" ;;
   esac
 }
