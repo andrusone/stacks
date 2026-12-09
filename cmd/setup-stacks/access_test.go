@@ -116,7 +116,7 @@ func TestApplyNoTerminalRunsNothing(t *testing.T) {
 	}
 }
 
-// Terminal, blocked, and the script makes git read the repository: it runs once with exactly --role personal,
+// Terminal, blocked, and the script makes git read the repository: it runs once with exactly --role personal --skip repo,repos,
 // the check runs again and passes, and the apply carries on to applied (exit 0).
 func TestApplyTerminalStubPassesEndsApplied(t *testing.T) {
 	rig := setupAccess(t, true)
@@ -126,14 +126,14 @@ func TestApplyTerminalStubPassesEndsApplied(t *testing.T) {
 	if code != 0 || errs != "" {
 		t.Fatalf("exit %d, stderr %q; want 0 and nothing on stderr\n%s", code, errs, out)
 	}
-	if !strings.Contains(out, accessLabel) {
-		t.Errorf("stdout has no %q:\n%s", accessLabel, out)
+	if want := "access: running git-access.sh --role personal --skip repo,repos"; !strings.Contains(out, want) {
+		t.Errorf("stdout has no %q:\n%s", want, out)
 	}
 	if strings.Contains(out, "blocked:") {
 		t.Errorf("stdout has a blocked: line after the script made access work:\n%s", out)
 	}
-	if got := rig.readLog(t); got != "--role personal\n" {
-		t.Errorf("git-access.sh got %q, want exactly --role personal once", got)
+	if got := rig.readLog(t); got != "--role personal --skip repo,repos\n" {
+		t.Errorf("git-access.sh got %q, want exactly --role personal --skip repo,repos once", got)
 	}
 	if !strings.Contains(strings.Join(fc.calls, "\n"), "install apply") {
 		t.Errorf("the apply did not carry on: %v", fc.calls)
@@ -155,8 +155,8 @@ func TestApplyTerminalStubStillBlockedStopsBeforeAnyChange(t *testing.T) {
 	if !strings.Contains(out, blockedAlpha) {
 		t.Errorf("stdout has no %q:\n%s", blockedAlpha, out)
 	}
-	if got := rig.readLog(t); got != "--role personal\n" {
-		t.Errorf("git-access.sh got %q, want exactly one run with --role personal", got)
+	if got := rig.readLog(t); got != "--role personal --skip repo,repos\n" {
+		t.Errorf("git-access.sh got %q, want exactly one run with --role personal --skip repo,repos", got)
 	}
 	for _, c := range fc.calls {
 		if strings.Contains(c, "install apply") || strings.Contains(c, "sudo") || strings.Contains(c, "install -m 644") {
@@ -221,4 +221,20 @@ func TestAccessScriptBesideClone(t *testing.T) {
 func lastLineOf(s string) string {
 	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
 	return lines[len(lines)-1]
+}
+
+// A printed "run: bash <path> <args>" hint is run exactly as printed: no --skip is added (ST568, ST544).
+func TestApplyHintRunsExactlyPrintedArgsNoSkip(t *testing.T) {
+	setTerminal(t, true)
+	e, _, stacks := applyEnv(t)
+	dir := t.TempDir()
+	key, log := filepath.Join(dir, "zone-deploy-key"), filepath.Join(dir, "log")
+	script := filepath.Join(dir, "git-access.sh")
+	writeHintStub(t, script, key, log)
+	writeHintStep(t, stacks, key, script+" "+deployArgs)
+	runEnv(e, "--stack", "alpha", "--apply")
+	got := readIfExists(t, log)
+	if got != deployArgs+"\n" || strings.Contains(got, "--skip") {
+		t.Errorf("git-access.sh got %q, want exactly %q with no --skip", got, deployArgs)
+	}
 }

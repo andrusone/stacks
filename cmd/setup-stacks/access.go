@@ -11,8 +11,12 @@ import (
 // accessHint ends the blocked: line the repository read-access check prints (SI-FR-12, internal/installer/access.go).
 const accessHint = "; run machine's git-access.sh --role personal"
 
-// accessLabel is printed before git-access.sh runs at a terminal (SI-FR-12).
-const accessLabel = "access: running git-access.sh --role personal"
+// accessSkip is added to the installer's own git-access.sh run so it clones no repositories: a stack asks for its
+// repos itself (ST568, OC22 stop point 3; machine MC-FR-18 does the same for setup).
+const accessSkip = "--skip repo,repos"
+
+// accessLabel is printed before git-access.sh runs at a terminal (SI-FR-12, ST568).
+const accessLabel = "access: running git-access.sh --role personal " + accessSkip
 
 // accessNotFound is the blocked: line when git-access.sh is in neither place (SI-FR-12).
 const accessNotFound = "blocked: git-access.sh not found; clone andrusone/machine beside this clone or set GIT_ACCESS_SH"
@@ -50,7 +54,7 @@ type accessRun struct {
 }
 
 // accessRuns lists the runs the blocked: lines ask for, each once, in plan order. A repository read-access line
-// asks for machine's git-access.sh --role personal. A line with "run: bash <path> <args>" (ST544) asks for exactly
+// asks for machine's git-access.sh --role personal --skip repo,repos. A line with "run: bash <path> <args>" (ST544) asks for exactly
 // that: the path and args as printed, nothing added, and only when the path ends in git-access.sh.
 func accessRuns(lines []string, clone string) []accessRun {
 	var runs []accessRun
@@ -64,7 +68,7 @@ func accessRuns(lines []string, clone string) []accessRun {
 	for _, l := range lines {
 		if strings.HasPrefix(l, "blocked: cannot read ") && strings.HasSuffix(l, accessHint) {
 			script, ok := accessScript(clone)
-			add(accessRun{label: accessLabel, argv: []string{script, "--role", "personal"}, missing: !ok})
+			add(accessRun{label: accessLabel, argv: []string{script, "--role", "personal", "--skip", "repo,repos"}, missing: !ok})
 		} else if path, args, ok := printedRun(l); ok {
 			argv := append([]string{"bash", path}, args...)
 			add(accessRun{label: "access: running " + strings.Join(argv, " "), argv: argv})
