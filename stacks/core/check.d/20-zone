@@ -20,7 +20,13 @@ fi
 # shellcheck disable=SC2016
 zone="$(root_run awk '$1 == "$ORIGIN" { print $2; exit }' "$path")"
 zone="${zone%.}"
-if [ -z "$zone" ] || ! root_run named-checkzone "$zone" "$path" > /dev/null 2>&1; then
-  echo "not ok: named-checkzone fails on /svr/core/data/zone/$file"
+if [ -z "$zone" ]; then
+  echo "not ok: named-checkzone fails on /svr/core/data/zone/$file: no \$ORIGIN line"
+  exit 1
+fi
+# ST588 (CORE-FR-16): the checker's first line names the file and line, with the path shown as the file's name.
+if ! err="$(root_run named-checkzone "$zone" "$path" 2>&1)"; then
+  first="${err%%$'\n'*}"
+  echo "not ok: named-checkzone fails on /svr/core/data/zone/$file: ${first//"$path"/$file}"
   exit 1
 fi

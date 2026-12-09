@@ -93,7 +93,7 @@ env_for "$T/origin.git"
   || fail "apply on a fresh machine did not print a clone and a copy with changes: 2"
 [ -d "$REPO/.git" ] || fail "apply did not clone"
 cmp -s "$REPO/$ZONE_FILE" "$ZONE_DST" || fail "apply did not copy the zone file"
-grep -Fxq "named-checkzone core.andrusonline.com $ZONE_DST" "$T/calls" || fail "the copy was not checked against its \$ORIGIN name"
+grep -Fxq "named-checkzone core.andrusonline.com $ZONE_DST.new" "$T/calls" || fail "the copy was not checked against its \$ORIGIN name"
 grep -Fxq "root chown bind $ZONE_DST" "$T/calls" || fail "the copy was not handed to bind"
 # ST539: the clone is not made through the root runner; root only moves it into place and gives it to core.
 ! grep -q '^root git' "$T/calls" || fail "git clone ran through the root runner"

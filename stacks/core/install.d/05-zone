@@ -92,25 +92,25 @@ if { [ "$mode" = plan ] && ! root_run test -e "$repo"; } || { root_run test -e "
     echo "would: copy $file to $zone_dir"
   else
     root_run mkdir -p "$zone_dir"
-    root_run cp "$src" "$dst"
-    # The bind user comes with bind9, which 10-packages installs after this step: until it exists, 20-bind gives the copy to bind.
-    if getent passwd bind > /dev/null; then root_run chown bind "$dst"; fi
+    # ST588 (CORE-FR-16): stage, check, then rename over the served copy only when it passes; a failure keeps the last good copy.
+    stage="$dst.new"
+    root_run cp "$src" "$stage"
     # The zone's name is the $ORIGIN in its file, without the trailing dot.
     # shellcheck disable=SC2016
-    zone="$(root_run awk '$1 == "$ORIGIN" { print $2; exit }' "$dst")"
-    if [ -z "$zone" ]; then
-      root_run rm -f "$dst"
-      echo "error: $file has no \$ORIGIN line" >&2
-      exit 1
-    fi
-    # A zone that fails the check is removed, so BIND never serves it. On a fresh machine named-checkzone (bind9-utils) comes from
-    # 10-packages, which runs after this step: the copy stays, and 20-bind checks it before it writes BIND's config.
+    zone="$(root_run awk '$1 == "$ORIGIN" { print $2; exit }' "$stage")"
+    if [ -z "$zone" ]; then root_run rm -f "$stage"; echo "error: $file has no \$ORIGIN line; the served copy is not replaced" >&2; exit 1; fi
+    # Before bind9-utils is installed (10-packages, after this step) the copy is renamed in, and 20-bind checks it.
     if ! command -v named-checkzone > /dev/null; then
       echo "note: named-checkzone is not installed yet (bind9-utils, from 10-packages); 20-bind checks the copy"
-    elif ! root_run named-checkzone "${zone%.}" "$dst" > /dev/null; then
-      root_run rm -f "$dst"
+    elif ! err="$(root_run named-checkzone "${zone%.}" "$stage" 2>&1)"; then
+      root_run rm -f "$stage"
+      first="${err%%$'\n'*}"
+      echo "error: named-checkzone fails on $file, the served copy is not replaced: ${first//"$stage"/$file}" >&2
       exit 1
     fi
+    root_run mv "$stage" "$dst"
+    # The bind user comes with bind9 (10-packages, after this step): until it exists, 20-bind gives the copy to bind.
+    if getent passwd bind > /dev/null; then root_run chown bind "$dst"; fi
     echo "done: copy $file to $zone_dir"
   fi
   n=$((n + 1))
