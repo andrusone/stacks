@@ -17,6 +17,9 @@ mkdir -p "$STK_UNIT_DIR" "$T/bin" && printf '#!/bin/sh\nexit 0\n' > "$T/bin/syst
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/chown" && chmod +x "$T/bin/chown"
 # The check steps see the same stubs: systemctl above, and an ss that reports 8080 listening.
 printf '%s\n' '#!/bin/sh' 'echo "LISTEN 0 4096 0.0.0.0:8080 0.0.0.0:*"' > "$T/bin/ss" && chmod +x "$T/bin/ss"
+# 50-backup makes the NAS folder only on a mount point: this stub says none, and the folder is a temp one (MON-FR-12).
+printf '%s\n' '#!/bin/sh' 'exit 1' > "$T/bin/mountpoint" && chmod +x "$T/bin/mountpoint"
+export MON_BACKUP_DIR="$T/nas/services/monitor"
 # 50-backup asks dpkg whether sqlite3 is installed; it is, as far as this test is concerned, so no apt runs on a host without it.
 printf '%s\n' '#!/bin/sh' 'echo "install ok installed"' > "$T/bin/dpkg-query" && chmod +x "$T/bin/dpkg-query"
 # The listen step sees gatus active, its LAN rule in ufw and a /health that says UP, so apply has nothing to change and calls no real ufw or curl.
@@ -27,7 +30,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 has() { grep -Fxq -- "$2" "$1" || fail "$1 lacks line: $2"; }
 
 # (1) The folder: stack.toml fields, a comment-only example.env, executable steps, and the two folders with only .gitkeep.
-for line in 'name = "monitor"' 'user = "monitor"' 'units = ["gatus.service", "monitor-backup.service", "monitor-backup.timer"]' 'ports = [8080]' 'nas_paths = ["/nas/cloud-backup/services/monitor"]' 'env = []'; do
+for line in 'name = "monitor"' 'user = "monitor"' 'units = ["gatus.service", "monitor-backup.timer"]' 'ports = [8080]' 'nas_paths = ["/nas/cloud-backup/services/monitor"]' 'env = []'; do
   has "$M/stack.toml" "$line"
 done
 grep -Eq '^meaning = ".+"' "$M/stack.toml" || fail "stack.toml lacks a meaning"

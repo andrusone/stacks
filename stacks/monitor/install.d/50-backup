@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# MON-FR-10, MON-FR-11 (OC21 MVP 3, ST586): the backup units and sqlite3. Usage: 50-backup plan|apply
+# MON-FR-10, MON-FR-11 (OC21 MVP 3, ST586): the backup units and sqlite3; MON-FR-12 (ST593): the NAS folder. Usage: 50-backup plan|apply
 # Writes monitor-backup.service (root, runs tools/backup.sh into the NAS folder, no Restart) and monitor-backup.timer
 # (daily, Persistent=true), enables the timer, installs sqlite3 with apt when missing. gatus.service is not touched.
-# Prints would:/done: lines and "changes: n". Overrides for tests: STK_UNIT_DIR, MON_SUDO (empty = none), MON_APT_LISTS.
+# Prints would:/done: lines and "changes: n". Overrides for tests: STK_UNIT_DIR, MON_SUDO (empty = none), MON_APT_LISTS, MON_BACKUP_DIR.
 set -euo pipefail
 
 case "${1:-}" in plan | apply) mode="$1" ;; *) echo "error: 50-backup takes plan or apply" >&2; exit 1 ;; esac
@@ -43,6 +43,19 @@ if [ "$(dpkg-query -W -f "\${Status}" sqlite3 2> /dev/null || true)" != "install
       || root_run env DEBIAN_FRONTEND=noninteractive apt-get update > /dev/null
     root_run env DEBIAN_FRONTEND=noninteractive apt-get install -y sqlite3 > /dev/null
     echo "done: install sqlite3"
+  fi
+fi
+
+# The NAS folder is made only when /nas/cloud-backup is a mount point: mountpoint -q asks the mount table, so a plain folder
+# under /nas on the local disk is not taken for the NAS. Not mounted: a note, and nothing is made.
+NAS_DIR="${MON_BACKUP_DIR:-/nas/cloud-backup/services/monitor}"
+if ! root_run test -d "$NAS_DIR"; then
+  if ! mountpoint -q /nas/cloud-backup; then echo "note: /nas/cloud-backup is not mounted, so $NAS_DIR is not made"; else
+    n=$((n + 1))
+    if [ "$mode" = plan ]; then echo "would: make folder $NAS_DIR"; else
+      root_run install -d -m 0775 "$NAS_DIR"
+      echo "done: make folder $NAS_DIR"
+    fi
   fi
 fi
 

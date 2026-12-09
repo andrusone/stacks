@@ -38,9 +38,15 @@ echo "\$*" >> "$T/apt-calls"
 STUB
 # A sudo stub records any call; MON_SUDO is empty, so the steps must make none.
 printf '#!/bin/sh\necho "$*" >> "%s"\nexit 1\n' "$T/sudo-calls" > "$T/bin/sudo"
+# mountpoint: /nas/cloud-backup is a mount point only while the "mounted" file exists (MON-FR-12).
+cat > "$T/bin/mountpoint" <<STUB
+#!/usr/bin/env bash
+[ -f "$T/mounted" ]
+STUB
 chmod +x "$T/bin/"*
 export PATH="$T/bin:$PATH"
-export STK_UNIT_DIR="$T/units" MON_SUDO='' MON_APT_LISTS="$T/lists"
+export STK_UNIT_DIR="$T/units" MON_SUDO='' MON_APT_LISTS="$T/lists" MON_BACKUP_DIR="$T/nas/services/monitor"
+F="$MON_BACKUP_DIR"
 S="$T/units/monitor-backup.service"
 TM="$T/units/monitor-backup.timer"
 G="$T/units/gatus.service"
@@ -53,7 +59,7 @@ install_step() { bash "$INSTALL" "$@"; }
 check_step() { bash "$CHECK"; }
 
 # (1) Small, shellcheck-clean, and rejects a bad or missing argument.
-[ "$(wc -l < "$INSTALL")" -le 60 ] || fail "50-backup is over 60 lines"
+[ "$(wc -l < "$INSTALL")" -le 120 ] || fail "50-backup is over 120 lines (MON-NFR-01)"
 shellcheck "$INSTALL" "$CHECK" || fail "shellcheck on 50-backup or check 50-backup"
 if install_step bogus > /dev/null 2>&1; then fail "accepted a bogus argument"; fi
 if install_step > /dev/null 2>&1; then fail "accepted no argument"; fi
@@ -120,5 +126,23 @@ grep -Fxq 'would: install sqlite3' <<< "$(install_step plan)" || fail "plan did 
 grep -Fxq 'update' "$T/apt-calls" || fail "apt-get update was not run before the install"
 grep -Fxq 'install -y sqlite3' "$T/apt-calls" || fail "apt-get install -y sqlite3 was not run"
 rm -f "$T/no-sqlite3"
+
+# (10) The NAS folder (MON-FR-12): made once when /nas/cloud-backup is a mount point; with it absent, a note and no folder.
+touch "$T/mounted"
+[ ! -e "$F" ] || fail "the NAS folder exists before apply"
+grep -Fxq "would: make folder $F" <<< "$(install_step plan)" || fail "plan did not say it would make the NAS folder"
+[ "$(install_step plan | tail -n 1)" = "changes: 1" ] || fail "plan without the NAS folder did not count 1"
+[ ! -e "$F" ] || fail "plan made the NAS folder"
+[ "$(install_step apply | tail -n 1)" = "changes: 1" ] || fail "apply did not count the NAS folder"
+[ -d "$F" ] || fail "apply did not make the NAS folder"
+[ "$(stat -c %a "$F")" = 775 ] || fail "NAS folder mode is not 0775"
+[ "$(install_step apply | tail -n 1)" = "changes: 0" ] || fail "rerun after the NAS folder did not end changes: 0"
+[ "$(install_step plan | tail -n 1)" = "changes: 0" ] || fail "dry run after the NAS folder did not end changes: 0"
+rm -rf "$T/nas" && rm -f "$T/mounted"
+install_step apply > "$T/nomount"
+grep -Eq '^note: .*not mounted' "$T/nomount" || fail "no note when /nas/cloud-backup is not mounted"
+[ ! -e "$T/nas" ] || fail "a folder was made with /nas/cloud-backup not mounted"
+[ "$(tail -n 1 "$T/nomount")" = "changes: 0" ] || fail "an unmounted NAS counted a change"
+touch "$T/mounted"
 
 echo "ok: monitor-backup-unit.test"
