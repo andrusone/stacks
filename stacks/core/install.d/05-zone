@@ -5,7 +5,6 @@
 # CORE_ROOT (default empty) is the prefix of /svr/core/data. A present clone is left alone unless its origin is not CORE_ZONE_URL (ST548).
 # Root commands go through CORE_SUDO (default sudo, empty means none).
 set -euo pipefail
-
 case "${1:-}" in
   plan | apply) mode="$1" ;;
   *) echo "error: 05-zone takes plan or apply" >&2; exit 1 ;;
@@ -30,7 +29,6 @@ url="$(env_value CORE_ZONE_URL)"
 file="$(env_value CORE_ZONE_FILE)"
 file="${file:-db.core.andrusonline.com}"
 [ -n "$url" ] || { echo "error: CORE_ZONE_URL is not set in $ENV_FILE" >&2; exit 1; }
-
 data="${CORE_ROOT:-}/svr/core/data"
 repo="$data/zone-repo"
 zone_dir="$data/zone"
@@ -114,6 +112,8 @@ if { [ "$mode" = plan ] && ! root_run test -e "$repo"; } || { root_run test -e "
     # The bind user comes with bind9 (10-packages, after this step): until it exists, 20-bind gives the copy to bind.
     if getent passwd bind > /dev/null; then root_run chown bind "$dst"; fi
     echo "done: copy $file to $zone_dir"
+    # CORE-FR-18 (ST592): a changed copy makes named reload once and notify the peer once; no running named is a note, on stderr (stdout is one line per change), not a failure.
+    if root_run rndc status > /dev/null 2>&1; then root_run rndc reload; root_run rndc notify "${zone%.}"; else echo "note: named is not running; it serves the copy when it starts" >&2; fi
   fi
   n=$((n + 1))
 fi
