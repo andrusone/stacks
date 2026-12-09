@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# PLEX-FR-09 (ST599): the plex stack's install step 22-claim: an unclaimed server is claimed once with PLEX_CLAIM through Plex's local claim call.
+# Usage: 22-claim plan|apply. A claimed server (Preferences.xml holds a PlexOnlineToken) ends changes: 0 whatever PLEX_CLAIM says.
+# An unclaimed server with a blank, placeholder or refused claim prints one blocked: line naming the fix and ends changes: 0, nothing changed.
+# Plan says would: claim the server; apply claims it and says done:. Plex writes the account token into its own Preferences.xml; this step
+# never prints it or writes it anywhere else. The claim token is read from the environment, else PLEX_ENV (default /etc/stacks/plex.env).
+# PLEX_ROOT, PLEX_SUDO and PLEX_API are as in 25-settings; the claim URL goes to curl in a config, never in argv.
+set -euo pipefail
+
+case "${1:-}" in
+  plan | apply) mode="$1" ;;
+  *) echo "error: 22-claim takes plan or apply" >&2; exit 1 ;;
+esac
+
+env_file="${PLEX_ENV:-/etc/stacks/plex.env}"
+# envval NAME: the environment's NAME if set, else the env file's last NAME= line (quotes and spaces stripped), else nothing.
+envval() {
+  if [ -n "${!1+x}" ]; then printf '%s' "${!1}"; return; fi
+  grep -h "^$1=" "$env_file" 2> /dev/null | tail -n 1 | cut -d= -f2- \
+    | sed -E -e 's/\r$//' -e 's/^[[:space:]]+//' -e 's/[[:space:]]+$//' -e "s/^[\"'](.*)[\"']$/\1/" || true
+}
+claim="$(envval PLEX_CLAIM)"
+
+api="${PLEX_API-http://127.0.0.1:32400}"
+prefs="${PLEX_ROOT-}/svr/plex/data/Plex Media Server/Preferences.xml"
+read -ra sudo_words <<< "${PLEX_SUDO-sudo}"
+sudo_n=; [ "$mode" = plan ] && [ "${sudo_words[0]:-}" = sudo ] && [[ " ${sudo_words[*]} " != *" -n "* ]] && sudo_n=-n  # a plan never waits for a sudo password
+as_root() { if [ -n "$sudo_n" ]; then "${sudo_words[@]}" -n "$@"; else "${sudo_words[@]+"${sudo_words[@]}"}" "$@"; fi; }
+
+# account_token: the PlexOnlineToken in Preferences.xml, or nothing. It is only ever compared with "", never printed.
+account_token() { as_root sed -n 's/.* PlexOnlineToken="\([^"]*\)".*/\1/p' "$prefs" 2> /dev/null | head -n 1 || true; }
+
+# blocked: the one line for an unclaimed server whose claim cannot be used. It names the fix; nothing is changed, so the total is 0 (exit 0,
+# so the steps after it still plan and apply as they do without a claim).
+blocked() {
+  echo "blocked: this server is not claimed and PLEX_CLAIM is blank, a placeholder or expired: make a claim token at plex.tv/claim (valid four minutes), put it in $env_file as PLEX_CLAIM, then rerun"
+  echo "changes: 0"
+  exit 0
+}
+
+if [ -n "$(account_token)" ]; then
+  echo "changes: 0"
+  exit 0
+fi
+
+case "$claim" in
+  "" | *placeholder*) blocked ;;
+esac
+
+if [ "$mode" = plan ]; then
+  echo "would: claim the server"
+  echo "changes: 1"
+  exit 0
+fi
+
+# The claim call: the claim token goes in the -K config, the body is discarded (it holds the account token).
+code="$(curl -sS -o /dev/null -w '%{http_code}' -X POST -K <(printf 'url = "%s/myplex/claim?token=%s"\n' "$api" "$claim") 2> /dev/null || true)"
+case "$code" in
+  2??) ;;
+  4??) blocked ;;
+  000) echo "error: the claim call did not finish on $api; rerun the install" >&2; exit 1 ;;
+  *) echo "error: Plex answered HTTP $code to the claim call on $api" >&2; exit 1 ;;
+esac
+
+if [ -z "$(account_token)" ]; then
+  echo "error: the claim was accepted but Plex wrote no token to $prefs" >&2
+  exit 1
+fi
+echo "done: claim the server"
+echo "changes: 1"

@@ -26,6 +26,7 @@ for key in PLEX_CLAIM TMDB_API_KEY MDBLIST_API_KEY RADARR_URL RADARR_API_KEY; do
   grep -Eq "^$key=" "$K/example.env" || fail "example.env lacks $key"
 done
 [ "$(grep -Ec '^[A-Z_]+=' "$K/example.env")" -eq 5 ] || fail "example.env does not hold exactly five keys"
+grep -Fq 'needed only for the first apply' "$K/example.env" || fail "example.env does not say PLEX_CLAIM is needed only for the first apply"
 awk '/^[A-Z_]+=/ && prev !~ /^#/ { print "no comment above: " $0; bad = 1 } { prev = $0 } END { exit bad + 0 }' "$K/example.env" || fail "a key in example.env has no comment above it"
 [ -x "$K/install" ] && [ -x "$K/check" ] || fail "install or check is not executable"
 [ "$(wc -l < "$K/install")" -le 40 ] || fail "install is over 40 lines"
