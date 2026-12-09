@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # CORE-FR-10 (ST546), CORE-FR-11 (ST547): refuses an example, empty or malformed value in core.env before any other step runs. One blocked: line per bad key, exit 1.
 # A key that is absent or empty takes the value this node finds for it, with one note: line. A value written in the file always wins.
-# Usage: 01-values plan|apply. Reads CORE_ZONE_URL, CORE_LAN and CORE_ADMIN from CORE_ENV (default /etc/stacks/core.env), never sourced.
+# Usage: 01-values plan|apply. Reads CORE_ZONE_URL, CORE_LAN, CORE_ADMIN, CORE_ROLE and CORE_PEER from CORE_ENV (default /etc/stacks/core.env), never sourced.
 # A key that is absent and not found is not checked here. The example values are compared with example.env next to this stack.
 set -euo pipefail
 
@@ -96,5 +96,25 @@ check CORE_LAN "$ipv4_range" "an IPv4 address or a.b.c.d/n range" \
   "put the LAN range shown by ip -4 route"
 check CORE_ADMIN "$ipv4_range" "an IPv4 address or a.b.c.d/n range" \
   "put the address or range allowed to SSH in, e.g. 10.10.10.0/24"
+
+# CORE-FR-14 (ST587): CORE_ROLE is primary (default, or blank) or secondary; CORE_PEER is another node's IPv4 address, required for a secondary.
+role="$(env_in "$ENV_FILE" CORE_ROLE)"
+[ -n "$role" ] || role=primary
+peer="$(env_in "$ENV_FILE" CORE_PEER)"
+own="$(ip -4 -o addr 2> /dev/null | awk '{ sub(/\/.*/, "", $4); print $4 }' || true)"
+if [ "$role" != primary ] && [ "$role" != secondary ]; then
+  echo "blocked: CORE_ROLE=$role is not primary or secondary; put primary on the first core node and secondary on the second"
+  bad=1
+fi
+if [ "$role" = secondary ] && [ -z "$peer" ]; then
+  echo "blocked: CORE_PEER= is empty; with CORE_ROLE=secondary put the other core node's address, e.g. 10.10.10.11"
+  bad=1
+elif [ -n "$peer" ] && { ! [[ "$peer" =~ $ipv4_range ]] || [[ "$peer" == */* ]]; }; then
+  echo "blocked: CORE_PEER=$peer is not an IPv4 address; put the other core node's address, e.g. 10.10.10.11"
+  bad=1
+elif [ -n "$peer" ] && grep -qxF -- "$peer" <<< "$own"; then
+  echo "blocked: CORE_PEER=$peer is this node's own address; put the other core node's address, not this node's"
+  bad=1
+fi
 
 [ "$bad" -eq 0 ] || exit 1
