@@ -98,14 +98,14 @@ if { [ "$mode" = plan ] && ! root_run test -e "$repo"; } || { root_run test -e "
     # The zone's name is the $ORIGIN in its file, without the trailing dot.
     # shellcheck disable=SC2016
     zone="$(root_run awk '$1 == "$ORIGIN" { print $2; exit }' "$stage")"
-    if [ -z "$zone" ]; then root_run rm -f "$stage"; echo "error: $file has no \$ORIGIN line; the served copy is unchanged" >&2; exit 1; fi
+    if [ -z "$zone" ]; then root_run rm -f "$stage"; echo "error: $file has no \$ORIGIN line; the served copy is not replaced" >&2; exit 1; fi
     # Before bind9-utils is installed (10-packages, after this step) the copy is renamed in, and 20-bind checks it.
     if ! command -v named-checkzone > /dev/null; then
       echo "note: named-checkzone is not installed yet (bind9-utils, from 10-packages); 20-bind checks the copy"
     elif ! err="$(root_run named-checkzone "${zone%.}" "$stage" 2>&1)"; then
       root_run rm -f "$stage"
       first="${err%%$'\n'*}"
-      echo "error: named-checkzone fails on $file, the served copy is unchanged: ${first//"$stage"/$file}" >&2
+      echo "error: named-checkzone fails on $file, the served copy is not replaced: ${first//"$stage"/$file}" >&2
       exit 1
     fi
     root_run mv "$stage" "$dst"
