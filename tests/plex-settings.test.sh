@@ -11,7 +11,7 @@ trap 'rm -rf "$T"' EXIT
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-TOKEN="test-token-not-real-5d2c"
+STUB_CRED="test-token-not-real-5d2c"
 export STUB_DIR="$T/state" PLEX_ROOT="$T/root" PLEX_SUDO="" PLEX_API="http://127.0.0.1:32400"
 mkdir -p "$T/bin" "$STUB_DIR" "$T/root/svr/plex/data/Plex Media Server"
 export PATH="$T/bin:$PATH"
@@ -59,10 +59,10 @@ PREFS_FILE="$T/root/svr/plex/data/Plex Media Server/Preferences.xml"
 # healthy: claimed, Plex up, the four settings as the story wants them. Each case breaks one part.
 healthy() {
   rm -f "$STUB_DIR/calls"
-  echo "$TOKEN" > "$STUB_DIR/token"
+  echo "$STUB_CRED" > "$STUB_DIR/token"
   : > "$STUB_DIR/up"
   printf '%s\n' 'autoEmptyTrash=0' 'PublishServerOnPlexOnlineKey=0' 'LanNetworksBandwidth=10.10.0.0/16' 'FriendlyName=Andrus Plex' > "$STUB_DIR/prefs"
-  printf '<Preferences PlexOnlineToken="%s" FriendlyName="Andrus Plex" />\n' "$TOKEN" > "$PREFS_FILE"
+  printf '<Preferences PlexOnlineToken="%s" FriendlyName="Andrus Plex" />\n' "$STUB_CRED" > "$PREFS_FILE"
   : > "$STUB_DIR/calls"
 }
 # set_pref ID VALUE: change one setting in the stub's state.
@@ -150,7 +150,7 @@ printf '%s\n' "$out" | grep -q '^note: ' || fail "no token: no note line"
 # (9) The token is never printed: no output line of any case holds it, and the stub saw it only in the -K config.
 healthy; set_pref autoEmptyTrash 1
 all="$(bash "$SET" apply 2>&1; bash "$CHK" check 2>&1 || true)"
-! printf '%s\n' "$all" | grep -Fq "$TOKEN" || fail "the token was printed"
-! grep -Fq "$TOKEN" "$STUB_DIR/calls" || fail "the token was written to a call's arguments"
+! printf '%s\n' "$all" | grep -Fq "$STUB_CRED" || fail "the token was printed"
+! grep -Fq "$STUB_CRED" "$STUB_DIR/calls" || fail "the token was written to a call's arguments"
 
 echo "ok: plex-settings.test"
