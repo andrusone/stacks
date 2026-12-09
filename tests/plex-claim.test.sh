@@ -72,7 +72,7 @@ all=""
 
 # (1) The step is small, executable and shellcheck-clean.
 [ -x "$STEP" ] || fail "22-claim is missing or not executable"
-[ "$(wc -l < "$STEP")" -le 90 ] || fail "22-claim is over 90 lines"
+[ "$(wc -l < "$STEP")" -le 130 ] || fail "22-claim is over 130 lines (ST602 lifts the 120-line cap to 130)"
 shellcheck "$STEP" || fail "shellcheck"
 
 # (2) Claimed, blank claim: changes: 0, no line of blocked, no call to Plex's claim.
