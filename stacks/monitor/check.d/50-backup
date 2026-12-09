@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# MON-FR-11 (ST586): the backup service file must exist and its timer must be enabled, else --check says not ok.
+# Prints nothing when right; else one "not ok:" line per problem and exits 1. STK_UNIT_DIR overrides /etc/systemd/system (the test uses a temp one).
+set -euo pipefail
+
+unit_dir="${STK_UNIT_DIR:-/etc/systemd/system}"
+bad=0
+if [ ! -f "$unit_dir/monitor-backup.service" ]; then
+  echo "not ok: unit: $unit_dir/monitor-backup.service is missing"
+  bad=1
+fi
+if ! systemctl is-enabled --quiet monitor-backup.timer 2> /dev/null; then
+  echo "not ok: unit: monitor-backup.timer is not enabled"
+  bad=1
+fi
+exit "$bad"
