@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -67,12 +68,24 @@ func envBlockers(in BlockerInput) []string {
 		if len(missing) > 0 {
 			line += "; it must hold: " + strings.Join(missing, ", ")
 		}
+		if os.IsPermission(err) { // ST576: the file is there, the running user may not read it
+			u := runningUser()
+			line = fmt.Sprintf("blocked: %s exists but %s cannot read it; run: sudo chown %s %s", in.EnvFile, u, u, in.EnvFile)
+		}
 	}
 	out := []string{line}
 	if ex, err := os.ReadFile(in.ExampleEnv); err == nil {
 		out = append(out, "example: "+strings.TrimRight(string(ex), "\r\n"))
 	}
 	return out
+}
+
+// runningUser is the name the installer runs as, the one that must read the env file.
+func runningUser() string {
+	if u, err := user.Current(); err == nil {
+		return u.Username
+	}
+	return "the installer user"
 }
 
 // envValues reads KEY=value lines and returns each key whose value is not empty, with that value (trimmed). A

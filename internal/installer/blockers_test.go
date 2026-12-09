@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -284,4 +285,57 @@ func TestBlockersEnvFound(t *testing.T) {
 	}
 	in.EnvFile = filepath.Join(t.TempDir(), "absent.env")
 	wantLines(t, Blockers(in), "blocked: "+in.EnvFile+" is missing; it must hold: A, B", ex)
+}
+
+// ST576: an env file that exists but cannot be read says so and gives the chown that fixes it, not "is missing".
+func TestBlockersEnvFileUnreadableSaysToChown(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a mode 000 file, so the permission error cannot happen")
+	}
+	in := cleanInput(t)
+	if err := os.Chmod(in.EnvFile, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(in.EnvFile, 0o600) })
+	u, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantLines(t, Blockers(in),
+		fmt.Sprintf("blocked: %s exists but %s cannot read it; run: sudo chown %s %s", in.EnvFile, u.Username, u.Username, in.EnvFile),
+		"example: A=\nB=",
+	)
+}
+
+// ST576: a failed install plan step is followed by its own last stderr line as cause:.
+func TestPlanStepFailureGivesCause(t *testing.T) {
+	dir := t.TempDir()
+	script := "#!/bin/sh\nprintf 'error: x\\n' >&2\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "install"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := planStep(stack.Stack{Name: "demo", Dir: dir})
+	wantLines(t, got, "blocked: install plan failed: error: x", "cause: error: x")
+}
+
+func TestPlanStepFailureCauseIsLastStderrLine(t *testing.T) {
+	dir := t.TempDir()
+	script := "#!/bin/sh\nprintf 'starting\\nerror: x\\n\\n' >&2\nexit 3\n"
+	if err := os.WriteFile(filepath.Join(dir, "install"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := planStep(stack.Stack{Name: "demo", Dir: dir})
+	wantLines(t, got, "blocked: install plan failed: starting", "cause: error: x")
+}
+
+// ST576: a failed step with no stderr still gets a cause: line, from the error itself.
+func TestPlanStepFailureWithNoStderrGivesCause(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "install"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := planStep(stack.Stack{Name: "demo", Dir: dir})
+	if len(got) != 2 || got[0] != "blocked: install plan failed: exit status 1" || got[1] != "cause: exit status 1" {
+		t.Errorf("got %q, want the failed line then a cause line with the exit status", got)
+	}
 }
