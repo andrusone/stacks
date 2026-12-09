@@ -76,11 +76,13 @@ n=0
 installed="$(dpkg-query -W -f='${Version}' plexmediaserver 2> /dev/null || true)"
 if [ "$installed" != "$PIN_VERSION" ]; then
   n=$((n + 1))
+  what="install plexmediaserver $PIN_VERSION from its pinned .deb"
+  if [ -n "$installed" ]; then what="update plex from $installed to $PIN_VERSION"; fi  # PLEX-FR-11 (ST597): another version is an upgrade, not an install
   if [ "$mode" = plan ]; then
-    echo "would: install plexmediaserver $PIN_VERSION from its pinned .deb"
+    echo "would: $what"
   else
     fetch_and_install
-    echo "done: install plexmediaserver $PIN_VERSION from its pinned .deb"
+    echo "done: $what"
   fi
 fi
 
