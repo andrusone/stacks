@@ -9,7 +9,7 @@ import (
 )
 
 // accessHint ends the blocked: line the repository read-access check prints (SI-FR-12, internal/installer/access.go).
-const accessHint = "; run machine's git-access.sh --role personal"
+const accessHint = "; run machine's git-access.sh --role personal --skip repo,repos"
 
 // accessSkip is added to the installer's own git-access.sh run so it clones no repositories: a stack asks for its
 // repos itself (ST568, OC22 stop point 3; machine MC-FR-18 does the same for setup).

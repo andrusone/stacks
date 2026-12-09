@@ -76,7 +76,7 @@ func setTerminal(t *testing.T, on bool) {
 }
 
 // blockedAlpha is the blocked: line the access check prints for the stack's repository and the stub git's text.
-const blockedAlpha = "blocked: cannot read andrusone/alpha: fatal: could not read Username for 'https://github.com': terminal prompts disabled; run machine's git-access.sh --role personal"
+const blockedAlpha = "blocked: cannot read andrusone/alpha: fatal: could not read Username for 'https://github.com': terminal prompts disabled; run machine's git-access.sh --role personal --skip repo,repos"
 
 // accessApplyEnv is applyEnv with alpha declaring one repository the stub git must be able to read.
 func accessApplyEnv(t *testing.T) (env, *fakeCommands, string) {
