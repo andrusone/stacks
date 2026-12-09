@@ -48,7 +48,7 @@ gh="$(github_repo "$zone_url")"
 if [ -n "$gh" ]; then
   read -r owner repo <<< "$gh"
   if [ ! -e "$key" ]; then
-    echo "blocked: no deploy key at $key; run: bash $access --role prod --deploy-repo $owner/$repo"
+    echo "blocked: no deploy key at $key; run: bash $access --role prod --deploy-repo $owner/$repo --key $key"
     exit 1
   fi
   pull_from="git@github.com:$owner/$repo.git"
