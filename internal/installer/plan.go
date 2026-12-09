@@ -76,7 +76,7 @@ func userExists(cfg Config, name string) bool {
 // planStep runs the stack's install plan step in its folder. Its would:, blocked: and note: lines are copied
 // through unchanged and its changes: n is added to the count. Its would: lines are not counted again, and a
 // note: line is neither a change nor a blocker (SI-FR-05). A failed step with no blocked: line of its own is
-// reported with the first line of its stderr.
+// reported with the first line of its stderr, then its last line as cause: (ST576).
 func planStep(s stack.Stack) ([]string, int) {
 	cmd := exec.Command(filepath.Join(s.Dir, "install"), "plan")
 	cmd.Dir = s.Dir
@@ -102,7 +102,8 @@ func planStep(s stack.Stack) ([]string, int) {
 		}
 	}
 	if runErr != nil && !blocked {
-		lines = append(lines, "blocked: install plan failed: "+firstLine(stderr.String(), runErr))
+		lines = append(lines, "blocked: install plan failed: "+firstLine(stderr.String(), runErr),
+			"cause: "+lastLine(stderr.String(), runErr))
 	}
 	return lines, changes
 }
