@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# CORE-FR-03 (ST398), CORE-FR-17 (ST591): BIND listens on 127.0.0.1 port 5353 and, with CORE_PEER, on the node address on transfer_port (50-firewall opens it from CORE_PEER only); recursion off. Primary for the core zone; CORE_ROLE=secondary is a secondary of CORE_PEER with no zone copy.
+# CORE-FR-03 (ST398), CORE-FR-17 (ST591): BIND listens on 127.0.0.1 port 5353 and, with CORE_PEER, on the node address on transfer_port (50-firewall opens it from CORE_PEER only); recursion off; primary for the core zone, or with CORE_ROLE=secondary a secondary of CORE_PEER with no zone copy.
 # Usage: 20-bind plan|apply. Prints one would: or done: line per change and ends "changes: n".
 # Reads CORE_PEER, CORE_ROLE, CORE_ADDR (else the source of the route to 1.1.1.1) and CORE_ZONE_FILE (default db.core.andrusonline.com) from CORE_ENV (default /etc/stacks/core.env), never sourced. A blank or missing CORE_PEER allows no transfers (none).
-# CORE_ROOT (default empty) is the prefix of /etc/bind and /svr/core/data. A zone that fails named-checkzone stops the step before any write. Root commands go through CORE_SUDO (default sudo, empty means none).
+# CORE_ROOT (default empty) is the prefix of /etc/bind and /svr/core/data. A zone that fails named-checkzone stops the step before any write.
+# Root commands go through CORE_SUDO (default sudo, empty means none).
 set -euo pipefail
 
-case "${1:-}" in plan | apply) mode="$1" ;; *) echo "error: 20-bind takes plan or apply" >&2; exit 1 ;; esac
+case "${1:-}" in
+  plan | apply) mode="$1" ;;
+  *) echo "error: 20-bind takes plan or apply" >&2; exit 1 ;;
+esac
 
 ENV_FILE="${CORE_ENV:-/etc/stacks/core.env}"
 SUDO="${CORE_SUDO-sudo}"
@@ -13,7 +17,12 @@ sudo_n=; [ "$mode" = plan ] && [ "$SUDO" = sudo ] && sudo_n=-n  # ST421: plan as
 root_run() { if [ -n "$sudo_n" ]; then "$SUDO" -n "$@"; else ${SUDO:+"$SUDO"} "$@"; fi; }
 
 [ -r "$ENV_FILE" ] || { echo "error: $ENV_FILE is missing; the installer blocks until it exists" >&2; exit 1; }
-env_value() { local line; line="$(grep -E "^$1=" "$ENV_FILE" | tail -n 1 || true)"; line="${line#"$1="}"; printf '%s\n' "${line//\"/}"; }
+env_value() {
+  local line
+  line="$(grep -E "^$1=" "$ENV_FILE" | tail -n 1 || true)"
+  line="${line#"$1="}"
+  printf '%s\n' "${line//\"/}"
+}
 peer="$(env_value CORE_PEER)"
 file="$(env_value CORE_ZONE_FILE)"
 file="${file:-db.core.andrusonline.com}"
@@ -24,6 +33,7 @@ addr="$(env_value CORE_ADDR)"
 [ -n "$addr" ] || addr="$(ip -4 route get 1.1.1.1 2> /dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit } }' || true)"
 [ -z "$peer" ] || [ -n "$addr" ] || { echo "error: no node address: set CORE_ADDR in $ENV_FILE" >&2; exit 1; }
 transfer_listen=""; [ -z "$peer" ] || transfer_listen="	listen-on port $transfer_port { $addr; };"
+
 root="${CORE_ROOT:-}"
 zone_path="/svr/core/data/zone/$file"
 zone_copy="$root$zone_path"
@@ -35,7 +45,7 @@ if [ "$role" = primary ] && [ -e "$apparmor_profile" ] && ! grep -Fxq "$apparmor
 # In plan, 05-zone has not copied the zone yet: when the env names a zone origin, both files and the restart are would: lines.
 # The core folder is owned by core and closed to other users, so the reads of the zone copy run as root too.
 if [ "$role" = secondary ]; then
-  zone="${file#db.}" # ST591: a secondary holds no zone copy (CORE-FR-15); its zone is the file name without db.
+  zone="${file#db.}" # ST591: a secondary holds no zone copy (CORE-FR-15), so its zone is the file name without db.
 else
 if ! root_run test -r "$zone_copy"; then
   [ "$mode" = plan ] && [ -n "$(env_value CORE_ZONE_URL)" ] || { echo "error: no zone file at $zone_path; the 05-zone step copies it" >&2; exit 1; }
@@ -52,7 +62,8 @@ elif [ "$mode" = plan ]; then echo "note: named-checkzone is not installed yet; 
 fi
 if [ "$mode" = plan ] && ! command -v named-checkconf > /dev/null; then echo "note: named-checkconf is not installed yet; the config is checked after 10-packages"; fi
 
-tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
 cat > "$tmp/named.conf.options" <<EOF
 options {
 	directory "/var/cache/bind";
@@ -63,14 +74,22 @@ ${transfer_listen}
 	allow-transfer { ${peer:-none}; };
 };
 EOF
-if [ "$role" = secondary ]; then zone_body="	type secondary;
+if [ "$role" = secondary ]; then
+	zone_body="	type secondary;
 	primaries { $peer port $transfer_port; };
 	file \"/var/cache/bind/$file\";"
-else zone_body="	type primary;
-	file \"$zone_path\";"; fi
-printf 'zone "%s" {\n%s\n};\n' "$zone" "$zone_body" > "$tmp/named.conf.local"
+else
+	zone_body="	type primary;
+	file \"$zone_path\";"
+fi
+cat > "$tmp/named.conf.local" <<EOF
+zone "$zone" {
+$zone_body
+};
+EOF
 
-n=0; changed=0
+n=0
+changed=0
 # 05-zone copies the zone before bind9 creates the bind user, so the copy may still be root's: bind owns it here (ST440).
 if [ "$role" = primary ] && [ "$(root_run stat -c %U "$zone_copy")" != bind ]; then
   if [ "$mode" = plan ]; then echo "would: give $zone_copy to bind"; else root_run chown bind "$zone_copy"; echo "done: give $zone_copy to bind"; fi

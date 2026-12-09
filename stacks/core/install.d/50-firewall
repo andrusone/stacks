@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# CORE-FR-07 (ST401, ST460), CORE-FR-12 (ST549), CORE-FR-17 (ST591): ufw allows admin SSH from CORE_ADMIN, then DNS and time from CORE_LAN,
-# then the zone-transfer port from CORE_PEER only, then sets its default for incoming to deny and enables itself, in that order. Usage: 50-firewall plan|apply. Prints one would: or done: line per change
+# CORE-FR-07 (ST401, ST460), CORE-FR-12 (ST549), CORE-FR-17 (ST591): ufw allows admin SSH from CORE_ADMIN, then DNS and time from CORE_LAN, then the transfer port from CORE_PEER, then sets its default for
+# incoming to deny and enables itself, in that order. Usage: 50-firewall plan|apply. Prints one would: or done: line per change
 # and ends "changes: n". Reads CORE_LAN, CORE_ADMIN and CORE_PEER from CORE_ENV (default /etc/stacks/core.env), never sourced.
 # ST549: a changed CORE_LAN or CORE_ADMIN adds the new rules, then deletes the old rule for that value, but only the value this
 # step last applied (recorded in CORE_ROOT/etc/stacks/core-firewall.applied). It never deletes any other rule or resets ufw.
