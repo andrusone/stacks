@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# CORE-FR-07 (ST401, ST460), CORE-FR-12 (ST549): ufw allows admin SSH from CORE_ADMIN, then DNS and time from CORE_LAN, then sets its default for
+# CORE-FR-07 (ST401, ST460), CORE-FR-12 (ST549), CORE-FR-17 (ST591): ufw allows admin SSH from CORE_ADMIN, then DNS and time from CORE_LAN, then the transfer port from CORE_PEER, then sets its default for
 # incoming to deny and enables itself, in that order. Usage: 50-firewall plan|apply. Prints one would: or done: line per change
-# and ends "changes: n". Reads CORE_LAN and CORE_ADMIN from CORE_ENV (default /etc/stacks/core.env), never sourced.
+# and ends "changes: n". Reads CORE_LAN, CORE_ADMIN and CORE_PEER from CORE_ENV (default /etc/stacks/core.env), never sourced.
 # ST549: a changed CORE_LAN or CORE_ADMIN adds the new rules, then deletes the old rule for that value, but only the value this
 # step last applied (recorded in CORE_ROOT/etc/stacks/core-firewall.applied). It never deletes any other rule or resets ufw.
 # Root commands go through CORE_SUDO (default sudo, empty means none). CORE_ROOT (default empty) is the folder the record sits under.
@@ -30,15 +30,18 @@ lan="$(env_value CORE_LAN)"
 admin="$(env_value CORE_ADMIN)"
 [ -n "$lan" ] || { echo "error: CORE_LAN is not set in $ENV_FILE" >&2; exit 1; }
 [ -n "$admin" ] || { echo "error: CORE_ADMIN is not set in $ENV_FILE" >&2; exit 1; }
+peer="$(env_value CORE_PEER)"
+transfer_port=5354  # ST591: the transfer listener's port in 20-bind; the two files hold the same number (tests/core-transfer.test.sh)
 
 # ST549: the values the last apply wrote. No record yet (a node built before ST549) means nothing is deleted; see the evidence.
 root="${CORE_ROOT-}"
 record="$root/etc/stacks/core-firewall.applied"
-old_lan="" old_admin="" had_record=""
+old_lan="" old_admin="" old_peer="" had_record=""
 if root_run test -f "$record"; then
   had_record=yes
   old_lan="$(root_run sed -n 's/^lan=//p' "$record")"
   old_admin="$(root_run sed -n 's/^admin=//p' "$record")"
+  old_peer="$(root_run sed -n 's/^peer=//p' "$record")"
 fi
 
 [ "$mode" = plan ] && [ "$SUDO" = sudo ] && ! "$SUDO" -n true 2> /dev/null && { echo "blocked: needs sudo to read ufw status" >&2; exit 1; }
@@ -80,11 +83,14 @@ replace 22/tcp "$admin" "$old_admin"
 replace 53/tcp "$lan" "$old_lan"
 replace 53/udp "$lan" "$old_lan"
 replace 123/udp "$lan" "$old_lan"
+# ST591: the transfer port opens from CORE_PEER only; a changed peer replaces the rule this step wrote, and a removed one takes it out.
+if [ -n "$peer" ]; then replace "$transfer_port/tcp" "$peer" "$old_peer"
+elif [ -n "$old_peer" ] && listed "$transfer_port/tcp" "$old_peer"; then act "delete $transfer_port/tcp from $old_peer (the old value)" ufw delete allow from "$old_peer" to any port "$transfer_port" proto tcp; fi
 if ! grep -Fq 'deny (incoming)' <<< "$status"; then act "set ufw default deny incoming" ufw default deny incoming; fi
 if ! grep -Fxq 'Status: active' <<< "$status"; then act "enable ufw" ufw --force enable; fi
 # ST549: the record is written once the rules are right, and only when the values changed; it is not a counted change.
-if [ "$mode" = apply ] && { [ "$old_lan" != "$lan" ] || [ "$old_admin" != "$admin" ]; }; then
+if [ "$mode" = apply ] && { [ "$old_lan" != "$lan" ] || [ "$old_admin" != "$admin" ] || [ "$old_peer" != "$peer" ]; }; then
   root_run mkdir -p "$(dirname "$record")"
-  printf 'lan=%s\nadmin=%s\n' "$lan" "$admin" | root_run tee "$record" > /dev/null
+  printf 'lan=%s\nadmin=%s\npeer=%s\n' "$lan" "$admin" "$peer" | root_run tee "$record" > /dev/null
 fi
 echo "changes: $n"

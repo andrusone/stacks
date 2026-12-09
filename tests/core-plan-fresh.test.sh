@@ -46,16 +46,16 @@ printf 'CORE_ROLE=primary\nCORE_PEER=10.10.0.3\nCORE_ZONE_URL=%s\nCORE_LAN=10.10
 # ST542: the zone-sync timer needs its deploy key to exist (45-zone-timer); a placeholder file stands in for the registered key.
 : > "$T/deploy-key" && printf 'CORE_DEPLOY_KEY=%s\n' "$T/deploy-key" >> "$CORE_ENV"
 
-# (1) The whole plan exits 0, names every step's change (ST440: the zone owner and group bind), and ends with changes: 23 on its last line (ST442: the unbound stop counts; ST450: the AppArmor line counts).
+# (1) The whole plan exits 0, names every step's change (ST440: the zone owner and group bind), and ends with changes: 24 on its last line (ST442: the unbound stop counts; ST450: the AppArmor line counts; ST591: the transfer port from CORE_PEER counts).
 out="$(bash "$STEP" plan)" || fail "the core plan did not exit 0"
 for line in 'would: clone ' 'would: copy db.core.andrusonline.com to' 'would: install bind9' 'would: install bind9-utils' \
   'would: install unbound' 'would: install chrony' 'would: give ' 'would: add bind to group core' 'would: write /etc/bind/named.conf.options' 'would: apparmor: allow named to read the zone folder' 'would: restart named' \
   'would: stop unbound' 'would: write /etc/unbound/unbound.conf.d/core.conf' 'would: restart unbound' 'chrony/conf.d/core.conf, then restart chrony' \
-  'would: allow 53/tcp from 10.10.0.0/16' 'would: allow 22/tcp from 10.10.0.9' 'would: set ufw default deny incoming' 'would: enable ufw' \
+  'would: allow 53/tcp from 10.10.0.0/16' 'would: allow 5354/tcp from 10.10.0.3' 'would: allow 22/tcp from 10.10.0.9' 'would: set ufw default deny incoming' 'would: enable ufw' \
   'would: write the zone-sync units, then enable core-zone-sync.timer'; do
   grep -Fq "$line" <<< "$out" || fail "plan has no line: $line"
 done
-[ "$(tail -n 1 <<< "$out")" = "changes: 23" ] || fail "plan does not end changes: 23 (got: $(tail -n 1 <<< "$out"))"
+[ "$(tail -n 1 <<< "$out")" = "changes: 24" ] || fail "plan does not end changes: 24 (got: $(tail -n 1 <<< "$out"))"
 
 # (2) The plan changes nothing: no file under the root, and no named, unbound or checkconf call.
 [ -z "$(find "$T/root" -mindepth 1 -not -path "$T/root/etc" -not -path "$T/root/etc/apparmor.d" -not -path "$T/root/etc/apparmor.d/usr.sbin.named")" ] || fail "plan created a file under the root"
@@ -75,7 +75,7 @@ done
 for tool in named-checkzone named-checkconf unbound-checkconf; do mv "$T/bin/$tool" "$T/bin/$tool.off"; done
 empty="$T/empty"; mkdir -p "$empty"
 out="$(CORE_ROOT="$empty" bash "$STEP" plan)" || fail "the empty-machine plan did not exit 0 with the checkers absent"
-[ "$(tail -n 1 <<< "$out")" = "changes: 22" ] || fail "the empty-machine plan does not end changes: 22 (got: $(tail -n 1 <<< "$out"))"
+[ "$(tail -n 1 <<< "$out")" = "changes: 23" ] || fail "the empty-machine plan does not end changes: 23 (got: $(tail -n 1 <<< "$out"))"
 for tool in named-checkzone named-checkconf unbound-checkconf; do mv "$T/bin/$tool.off" "$T/bin/$tool"; done
 
 # (5) ST456: a half-finished apply (the zone copied and its folders there, no package, so no named, unbound or ufw checker): the whole plan still exits 0, names each unchecked file, writes nothing and ends with its change count.
@@ -93,7 +93,7 @@ for note in 'note: named-checkzone is not installed yet' 'note: unbound-checkcon
   grep -Fq "$note" <<< "$out" || fail "the half-finished plan did not print: $note"
 done
 [ ! -e "$half/etc/bind/named.conf.options" ] && [ ! -e "$half/etc/unbound/unbound.conf.d/core.conf" ] || fail "the half-finished plan wrote a config file"
-[ "$(tail -n 1 <<< "$out")" = "changes: 22" ] || fail "the half-finished plan does not end changes: 22 (got: $(tail -n 1 <<< "$out"))"
+[ "$(tail -n 1 <<< "$out")" = "changes: 23" ] || fail "the half-finished plan does not end changes: 23 (got: $(tail -n 1 <<< "$out"))"
 for tool in named-checkzone named-checkconf unbound-checkconf ufw; do mv "$T/bin/$tool.off" "$T/bin/$tool"; done
 
 echo "ok: core-plan-fresh.test"

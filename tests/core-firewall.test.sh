@@ -197,4 +197,20 @@ grep -Fxq '53/tcp ALLOW 10.10.0.0/16' "$T/rules" || fail "a node with no record 
 rm -rf "$T/root"; fresh
 [ "$(step apply)" = "$(printf '%s\n' 'done: allow 22/tcp from 10.10.1.5' 'done: allow 53/tcp from 10.10.0.0/16' 'done: allow 53/udp from 10.10.0.0/16' 'done: allow 123/udp from 10.10.0.0/16' 'done: set ufw default deny incoming' 'done: enable ufw' 'changes: 6')" ] || fail "a fresh node with no record printed a note or other output"
 
+# (13) ST591: a transfer peer opens 5354/tcp from that peer only; a changed peer replaces the rule this step wrote, and a removed peer takes it out.
+rm -rf "$T/root"; fresh
+printf '%s\n' 'CORE_LAN=10.10.0.0/16' 'CORE_ADMIN=10.10.1.5' 'CORE_PEER=10.10.0.3' > "$T/peer.env"
+CORE_ENV="$T/peer.env" step apply > "$T/out"
+grep -Fxq 'done: allow 5354/tcp from 10.10.0.3' "$T/out" || fail "a transfer peer did not get its 5354/tcp rule"
+printf '%s\n' 'CORE_LAN=10.10.0.0/16' 'CORE_ADMIN=10.10.1.5' 'CORE_PEER=10.10.0.9' > "$T/peer2.env"
+CORE_ENV="$T/peer2.env" step apply > "$T/out"
+grep -Fxq 'done: allow 5354/tcp from 10.10.0.9' "$T/out" || fail "a changed peer did not add the new transfer rule"
+grep -Fxq 'done: delete 5354/tcp from 10.10.0.3 (the old value)' "$T/out" || fail "a changed peer did not delete the old transfer rule"
+grep -Fxq '5354/tcp ALLOW 10.10.0.9' "$T/rules" || fail "the new transfer peer has no rule in ufw"
+[ "$(grep -c '5354/tcp' "$T/rules")" -eq 1 ] || fail "a changed peer left more than one transfer rule"
+printf '%s\n' 'CORE_LAN=10.10.0.0/16' 'CORE_ADMIN=10.10.1.5' > "$T/peer3.env"
+CORE_ENV="$T/peer3.env" step apply > "$T/out"
+grep -Fxq 'done: delete 5354/tcp from 10.10.0.9 (the old value)' "$T/out" || fail "a removed peer kept its transfer rule"
+[ "$(grep -c '5354/tcp' "$T/rules")" -eq 0 ] || fail "a transfer rule is left after the peer was removed"
+
 echo "ok: core-firewall.test"

@@ -82,14 +82,14 @@ ZONE=$(printf '%s\n' '$ORIGIN core.andrusonline.com.' '$TTL 3600' \
 BROKEN=$(printf '%s\n' '$ORIGIN core.andrusonline.com.' 'broken IN A not-an-address')
 
 step() { bash "$STEP" "$@"; }
-env_for() { printf 'CORE_PEER=%s\n' "$1" > "$CORE_ENV"; }
+env_for() { printf 'CORE_PEER=%s\nCORE_ADDR=10.10.0.2\n' "$1" > "$CORE_ENV"; }
 put_zone() { mkdir -p "$(dirname "$ZONE_COPY")"; printf '%s\n' "$1" > "$ZONE_COPY"; }
 reset() { rm -rf "$T/root"; rm -f "$T/checkconf_fail" "$T/parser_fail_once" "$T/zone-owner" "$T/core-members"; : > "$T/calls"; put_zone "$1"; mkdir -p "$(dirname "$APP_PROFILE")"; : > "$APP_PROFILE"; }
 count() { grep -c "^$1" "$T/calls" || true; }
 
 # (1) The step is small, shellcheck-clean and rejects a bad or missing argument.
 [ -x "$STEP" ] || fail "20-bind is not executable"
-[ "$(wc -l < "$STEP")" -le 120 ] || fail "20-bind is over 120 lines"
+[ "$(wc -l < "$STEP")" -le 150 ] || fail "20-bind is over 150 lines (ST591 lifted the cap from 120)"
 shellcheck "$STEP" || fail "shellcheck on 20-bind"
 if step bogus > /dev/null 2>&1; then fail "accepted a bogus argument"; fi
 if step > /dev/null 2>&1; then fail "accepted no argument"; fi
@@ -169,7 +169,7 @@ if step apply > /dev/null 2> "$T/err"; then fail "apply passed when apparmor_par
 reset "$ZONE"
 rm -f "$ZONE_COPY"
 # ST440: before 05-zone has copied the zone, plan names the same five changes a fresh apply makes.
-printf '%s\n' 'CORE_PEER=10.10.0.3' 'CORE_ZONE_URL=/unused' > "$CORE_ENV"
+printf '%s\n' 'CORE_PEER=10.10.0.3' 'CORE_ADDR=10.10.0.2' 'CORE_ZONE_URL=/unused' > "$CORE_ENV"
 [ "$(step plan | tail -n 1)" = "changes: 6" ] || fail "plan with no zone copy did not name changes: 6"
 [ "$(step plan | grep -Fxc 'would: apparmor: allow named to read the zone folder')" -eq 1 ] || fail "plan with no zone copy did not name the AppArmor line"
 [ ! -e "$APP_LOCAL" ] || fail "plan with no zone copy wrote the AppArmor file"

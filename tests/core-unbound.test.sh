@@ -298,4 +298,21 @@ printf 'server:\n\ttrust-anchor-file: "/var/lib/unbound/other.key"\n' > "$T/root
 [ "$(step apply | tail -n 1)" = "changes: 3" ] || fail "a trust-anchor-file in another file did not rewrite core.conf"
 grep -q 'auto-trust-anchor-file' "$CONF" && fail "core.conf sets the anchor while another file sets trust-anchor-file"
 
+# (16) ST591: a secondary holds no zone copy, so plan and apply need none: the zone is CORE_ZONE_FILE without db., and no error line is printed.
+reset
+env_for 10.10.0.0/16 10.10.0.2
+printf '%s\n' 'CORE_ROLE=secondary' >> "$CORE_ENV"
+rm -f "$ZONE_COPY"
+step plan > "$T/out" 2> "$T/err" || fail "secondary plan with no zone copy failed"
+[ "$(cat "$T/out")" = "$(printf '%s\n' 'would: stop unbound' 'would: write /etc/unbound/unbound.conf.d/core.conf' 'would: restart unbound' 'changes: 3')" ] \
+  || fail "secondary plan with no zone copy did not name the three changes"
+[ ! -s "$T/err" ] || fail "secondary plan with no zone copy printed to stderr"
+step apply > "$T/out" 2> "$T/err" || fail "secondary apply with no zone copy failed"
+[ ! -s "$T/err" ] || fail "secondary apply with no zone copy printed to stderr"
+[ "$(tail -n 1 "$T/out")" = "changes: 3" ] || fail "secondary apply with no zone copy did not end changes: 3"
+[ ! -e "$ZONE_COPY" ] || fail "secondary apply wrote a zone copy"
+grep -Fxq '	private-domain: "core.andrusonline.com"' "$CONF" || fail "a secondary's private-domain is not its zone from CORE_ZONE_FILE"
+grep -Fxq '	name: "core.andrusonline.com"' "$CONF" || fail "a secondary's stub-zone does not name its zone"
+grep -Fxq '	access-control: 0.0.0.0/0 refuse' "$CONF" || fail "a secondary's unbound does not refuse 0.0.0.0/0"
+
 echo "ok: core-unbound.test"
