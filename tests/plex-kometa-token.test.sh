@@ -128,11 +128,12 @@ run apply; all+="$out"
 [ "$rc" -eq 0 ] && [ "$out" = "changes: 0" ] || fail "no placeholder: rc $rc, output '$out'"
 cmp -s "$SNAP/before" "$KCFG" || fail "a config with no placeholder changed"
 
-# (5) Unclaimed with a blank claim: blocked, and the placeholder stays.
+# (5) Unclaimed with a blank claim (ST603): a note, not blocked, rc 0, changes: 0; the placeholder stays.
 unclaimed; set_claim ""; kometa_config; cp "$KCFG" "$SNAP/before"
 run apply; all+="$out"
-[ "$rc" -eq 1 ] && [ "$(last)" = "changes: 0" ] || fail "blank claim: rc $rc, output '$out'"
-cmp -s "$SNAP/before" "$KCFG" || fail "a blocked claim changed kometa.yml"
+[ "$rc" -eq 0 ] && [ "$(last)" = "changes: 0" ] || fail "blank claim: rc $rc, output '$out'"
+! grep -q '^blocked:' <<< "$out" || fail "blank claim printed blocked: '$out'"
+cmp -s "$SNAP/before" "$KCFG" || fail "a note changed kometa.yml"
 
 # (6) No kometa.yml yet: the claim writes the token and creates no config.
 unclaimed; set_claim "$STUB_CLAIM"; rm -f "$KCFG"
