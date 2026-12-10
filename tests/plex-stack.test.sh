@@ -61,4 +61,18 @@ grep -Fxq 'broken step' "$T/bad" || fail "install did not print the failing step
 [ "$(bash "$P/check")" = "ok" ] || fail "check with empty check.d did not print ok"
 [ "$(bash "$N/check")" = "ok" ] || fail "check with no check.d did not print ok"
 
+# (6) ST603: an unclaimed server with a blank PLEX_CLAIM gives a note, and install runs every step after 22-claim.
+A="$T/after-claim"
+mkdir -p "$A/install.d"
+cp "$K/install" "$K/check" "$A/"
+cp "$ROOT/stacks/plex/install.d/22-claim" "$A/install.d/"
+printf '%s\n' '#!/usr/bin/env bash' 'echo "after: ran"' 'echo "changes: 0"' > "$A/install.d/25-after"
+chmod +x "$A/install.d/25-after"
+unset PLEX_CLAIM
+printf 'PLEX_CLAIM=\n' > "$T/blank.env"
+A_OUT="$(PLEX_ENV="$T/blank.env" PLEX_ROOT="$T/no-plex" PLEX_SUDO="" PLEX_API="http://127.0.0.1:9" bash "$A/install" apply)" || fail "install with a blank claim stopped: $A_OUT"
+printf '%s\n' "$A_OUT" | grep -q '^note: ' || fail "install with a blank claim printed no note: $A_OUT"
+printf '%s\n' "$A_OUT" | grep -Fxq 'after: ran' || fail "install with a blank claim did not run the step after 22-claim: $A_OUT"
+[ "$(printf '%s\n' "$A_OUT" | tail -n 1)" = "changes: 0" ] || fail "install with a blank claim did not end changes: 0: $A_OUT"
+
 echo "ok: plex-stack.test"

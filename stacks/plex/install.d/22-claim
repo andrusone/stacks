@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # PLEX-FR-09 (ST599): the plex stack's install step 22-claim: an unclaimed server is claimed once with PLEX_CLAIM through Plex's local claim call.
 # Usage: 22-claim plan|apply. A claimed server (Preferences.xml holds a PlexOnlineToken) ends changes: 0 whatever PLEX_CLAIM says.
-# An unclaimed server with a blank, placeholder or refused claim prints one blocked: line naming the fix, ends changes: 0, exits 1 and changes nothing.
+# An unclaimed server with a blank or placeholder claim prints one note: line naming the fix, ends changes: 0 and exits 0, so the steps after it run
+# (the owner claims it by hand, ST603). A real token Plex refuses prints one blocked: line, ends changes: 0, exits 1 and changes nothing.
 # Plan says would: claim the server; apply claims it and says done:. Plex writes the account token into its own Preferences.xml; this step
 # never prints it or writes it anywhere else. The claim token is read from the environment, else PLEX_ENV (default /etc/stacks/plex.env).
 # PLEX_ROOT, PLEX_SUDO and PLEX_API are as in 25-settings; the claim URL goes to curl in a config, never in argv.
@@ -47,13 +48,9 @@ fill_kometa() {
   echo "done: put the account token in kometa.yml"
 }
 
-# blocked: the one line for an unclaimed server whose claim cannot be used. It names the fix; nothing is changed, so the total is 0. It exits 1
-# (as core's blocked: lines do, SI-FR-05), so the install stops before the steps after it.
-blocked() {
-  echo "blocked: this server is not claimed and PLEX_CLAIM is blank, a placeholder or expired: make a claim token at plex.tv/claim (valid four minutes), put it in $env_file as PLEX_CLAIM, then rerun"
-  echo "changes: 0"
-  exit 1
-}
+# stop MESSAGE CODE: the one line for an unclaimed server that cannot be claimed now. Nothing is changed, so the total is 0. CODE 0 is a note (the
+# install goes on); CODE 1 is blocked (as core's blocked: lines do, SI-FR-05: the install stops).
+stop() { echo "$1"; echo "changes: 0"; exit "$2"; }
 
 if [ -n "$(account_token)" ]; then
   fill_kometa
@@ -62,7 +59,7 @@ if [ -n "$(account_token)" ]; then
 fi
 
 case "$claim" in
-  "" | *placeholder*) blocked ;;
+  "" | *placeholder*) stop "note: this server is not claimed and PLEX_CLAIM is blank or a placeholder: claim it once in the Plex web page, or put a fresh token from plex.tv/claim in $env_file as PLEX_CLAIM, then rerun" 0 ;;
 esac
 
 if [ "$mode" = plan ]; then
@@ -75,7 +72,7 @@ fi
 code="$(curl -sS -o /dev/null -w '%{http_code}' -X POST -K <(printf 'url = "%s/myplex/claim?token=%s"\n' "$api" "$claim") 2> /dev/null || true)"
 case "$code" in
   2??) ;;
-  4??) blocked ;;
+  4??) stop "blocked: this server is not claimed and PLEX_CLAIM was refused (expired or already used): make a claim token at plex.tv/claim (valid four minutes), put it in $env_file as PLEX_CLAIM, then rerun" 1 ;;
   000) echo "error: the claim call did not finish on $api; rerun the install" >&2; exit 1 ;;
   *) echo "error: Plex answered HTTP $code to the claim call on $api" >&2; exit 1 ;;
 esac

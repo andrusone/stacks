@@ -72,7 +72,7 @@ all=""
 
 # (1) The step is small, executable and shellcheck-clean.
 [ -x "$STEP" ] || fail "22-claim is missing or not executable"
-[ "$(wc -l < "$STEP")" -le 130 ] || fail "22-claim is over 130 lines (ST602 lifts the 120-line cap to 130)"
+[ "$(wc -l < "$STEP")" -le 90 ] || fail "22-claim is over 90 lines (ST603: the step stays at or under 90)"
 shellcheck "$STEP" || fail "shellcheck"
 
 # (2) Claimed, blank claim: changes: 0, no line of blocked, no call to Plex's claim.
@@ -106,19 +106,26 @@ run apply; all+="$out"
 [ "$rc" -eq 0 ] && [ "$out" = "changes: 0" ] || fail "rerun after claim: rc $rc, output '$out'"
 [ "$(claims)" -eq 0 ] || fail "rerun after claim called Plex's claim again"
 
-# (6) Unclaimed with a blank, placeholder or expired claim: one blocked: line naming the fix, exit 1, nothing changed.
-for claim in "" "claim-placeholder" "claim-expired"; do
+# (6) Unclaimed with a blank or placeholder claim: one note: line naming the fix, exit 0, changes: 0, nothing changed, no call to Plex.
+for claim in "" "claim-placeholder"; do
   unclaimed; set_claim "$claim"
-  run apply; all+="$out"
-  [ "$rc" -eq 1 ] && [ "$(printf '%s\n' "$out" | grep -c .)" -eq 2 ] && [ "$(last)" = "changes: 0" ] || fail "claim '$claim': apply rc $rc, want one blocked line and changes: 0, got '$out'"
-  printf '%s\n' "$out" | head -n 1 | grep -q '^blocked: .*plex\.tv/claim' || fail "claim '$claim': not a blocked line naming the fix: '$out'"
-  has_token && fail "claim '$claim': a token was written"
-  if [ "$claim" = "" ] || [ "$claim" = "claim-placeholder" ]; then
+  for mode in apply plan; do
+    run "$mode"; all+="$out"
+    [ "$rc" -eq 0 ] && [ "$(printf '%s\n' "$out" | grep -c .)" -eq 2 ] && [ "$(last)" = "changes: 0" ] || fail "claim '$claim': $mode rc $rc, want one note line and changes: 0, got '$out'"
+    printf '%s\n' "$out" | head -n 1 | grep -q '^note: .*plex\.tv/claim' || fail "claim '$claim': $mode: not a note line naming the fix: '$out'"
+    ! printf '%s\n' "$out" | grep -q '^blocked:' || fail "claim '$claim': $mode printed blocked:"
+    has_token && fail "claim '$claim': a token was written"
     [ "$(claims)" -eq 0 ] || fail "claim '$claim': Plex was called with a blank or placeholder claim"
-  else
-    [ "$(claims)" -eq 1 ] || fail "claim '$claim': want one refused claim call, got $(claims)"
-  fi
+  done
 done
+
+# (6b) Unclaimed with a real token Plex refuses (expired): one blocked: line naming the fix, exit 1, nothing changed.
+unclaimed; set_claim "claim-expired"
+run apply; all+="$out"
+[ "$rc" -eq 1 ] && [ "$(printf '%s\n' "$out" | grep -c .)" -eq 2 ] && [ "$(last)" = "changes: 0" ] || fail "expired claim: apply rc $rc, want one blocked line and changes: 0, got '$out'"
+printf '%s\n' "$out" | head -n 1 | grep -q '^blocked: .*plex\.tv/claim' || fail "expired claim: not a blocked line naming the fix: '$out'"
+has_token && fail "expired claim: a token was written"
+[ "$(claims)" -eq 1 ] || fail "expired claim: want one refused claim call, got $(claims)"
 
 # (7) A claim call that dies midway writes nothing; the rerun repairs it, and a second rerun is changes: 0.
 unclaimed; set_claim "$STUB_CLAIM"; : > "$STUB_DIR/die"
