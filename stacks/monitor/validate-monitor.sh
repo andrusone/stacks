@@ -35,8 +35,12 @@ else res monitor-mvp1-health fail "health: $h; journal: $(echo "$j" | tail -n 5 
 # mvp2: the installed config is the repo's config.yaml and Gatus runs every endpoint of it
 if [ "$MVP" = mvp2 ]; then
   if sudo cmp -s "$HERE/config.yaml" /svr/monitor/config/config.yaml; then
-    st="$(curl -fsS http://127.0.0.1:8080/api/v1/suites/statuses 2>&1 || true)"
-    miss=""; while IFS= read -r nm; do echo "$st" | grep -q "\"name\":\"$nm\"" || miss="$miss [$nm]"; done < <(sed -n 's/^  - name: //p' "$HERE/config.yaml")
+    # a suite shows once it has run once; unreachable targets time out, so wait up to 90s
+    for _ in $(seq 1 45); do
+      st="$(curl -fsS http://127.0.0.1:8080/api/v1/suites/statuses 2>&1 || true)"
+      miss=""; while IFS= read -r nm; do echo "$st" | grep -q "\"name\":\"$nm\"" || miss="$miss [$nm]"; done < <(sed -n 's/^  - name: //p' "$HERE/config.yaml")
+      [ -z "$miss" ] && break; sleep 2
+    done
     fl="$(sudo journalctl -u gatus.service --no-pager -o cat | grep -ciE 'panic|invalid|fatal')"
     if [ -z "$miss" ] && [ "$fl" = 0 ]; then res monitor-mvp2-config pass "installed config.yaml equals the repo's; Gatus runs all $want_n suites (targets may be unreachable from here)"
     else res monitor-mvp2-config fail "suites missing:$miss; error lines=$fl"; fi
