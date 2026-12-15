@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Usage: validate-monitor.sh mvp1 — prints pass, fail or owner for each item.
+# Usage: validate-monitor.sh mvp1|mvp2 — prints pass, fail or owner for each item.
 set -uo pipefail
-[ "${1:-}" = mvp1 ] || { echo "usage: validate-monitor.sh mvp1" >&2; exit 2; }
+case "${1:-}" in mvp1 | mvp2) MVP="$1" ;; *) echo "usage: validate-monitor.sh mvp1|mvp2" >&2; exit 2 ;; esac
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 rc=0
 res() { echo "$1: $2${3:+ - $3}"; [ "$2" = fail ] && rc=1; }
@@ -23,11 +23,23 @@ if [ "$user" = monitor ] && [ "$runuser" = monitor ] && [ "$amb" = cap_net_raw ]
 else res monitor-mvp1-service fail "user=$user running=$runuser ambient=$amb bounding=$bnd state=$act"; fi
 
 # health
+want_n=1
+if [ "$MVP" = mvp2 ]; then want_n="$(grep -c 'url:' "$HERE/config.yaml")"; fi
 j="$(sudo journalctl -u gatus.service --no-pager -o cat 2>&1)"
 h="$(curl -sS -w ' %{http_code}' http://127.0.0.1:8080/health 2>&1)"
-if echo "$h" | grep -q '"UP"' && [ "${h##* }" = 200 ] && echo "$j" | grep -q 'Validated 1 endpoints' && ! echo "$j" | grep -v 'errors=0' | grep -qiE 'error|panic|invalid'; then
+if echo "$h" | grep -q '"UP"' && [ "${h##* }" = 200 ] && echo "$j" | grep -q "Validated $want_n endpoints" && ! echo "$j" | grep -v 'errors=0' | grep -qiE 'error|panic|invalid'; then
   res monitor-mvp1-health pass "health: $h"
 else res monitor-mvp1-health fail "health: $h; journal: $(echo "$j" | tail -n 5 | tr '\n' '|')"; fi
+
+# mvp2: the installed config is the repo's config.yaml and Gatus runs every endpoint of it
+if [ "$MVP" = mvp2 ]; then
+  if sudo cmp -s "$HERE/config.yaml" /svr/monitor/config/config.yaml; then
+    st="$(curl -fsS 'http://127.0.0.1:8080/api/v1/endpoints/statuses?pageSize=100' 2>&1 || true)"
+    cnt="$(echo "$st" | grep -o '"key":"' | wc -l)"; fl="$(sudo journalctl -u gatus.service --no-pager -o cat | grep -ciE 'panic|invalid|fatal')"
+    if [ "$cnt" -gt 0 ] && [ "$fl" = 0 ]; then res monitor-mvp2-config pass "installed config.yaml equals the repo's; Gatus reports $cnt endpoints"
+    else res monitor-mvp2-config fail "endpoints reported=$cnt, error lines=$fl"; fi
+  else res monitor-mvp2-config fail "/svr/monitor/config/config.yaml differs from the repo's config.yaml"; fi
+fi
 
 # rerun
 out="$("$HERE/setup-monitor.sh" 2>&1)"

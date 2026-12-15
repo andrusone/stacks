@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# MVP1 monitor setup: Gatus v5.38.0 from its checked source tarball, run as user monitor. Asks for nothing but sudo.
+# MVP2 monitor setup (mvp1 install, then a test config proves it, then config.yaml from this folder): Gatus v5.38.0 from its checked source tarball, run as user monitor. Asks for nothing but sudo.
 # Reruns change nothing and end "changes: 0". Usage: setup-monitor.sh
 set -euo pipefail
 
@@ -61,17 +61,20 @@ if [ "$(readlink "$ROOT/current" 2>/dev/null || true)" != "$ROOT/$VER" ]; then
   note "done: point $ROOT/current at $VER"
 fi
 
-# config: one built-in placeholder check, until the owner's targets arrive
-cfgtmp="$(mktemp)"; unittmp="$(mktemp)"; trap 'rm -rf "${tmp:-}" "$cfgtmp" "$unittmp"' EXIT
-cat > "$cfgtmp" <<'CFG'
-# MVP1 placeholder: one built-in check so Gatus starts. Real targets come later.
-storage: {type: sqlite, path: /svr/monitor/data/data.db}
+# config: Gatus reads the whole config folder: storage.yaml (history) plus config.yaml (the targets).
+cfgtmp="$(mktemp)"; unittmp="$(mktemp)"; stortmp="$(mktemp)"; testtmp="$(mktemp)"
+trap 'rm -rf "${tmp:-}" "$cfgtmp" "$unittmp" "$stortmp" "$testtmp"' EXIT
+REAL="$HERE/config.yaml"
+[ -s "$REAL" ] || { echo "error: $REAL is missing or empty" >&2; exit 1; }
+grep -q '^suites:\|^endpoints:' "$REAL" || { echo "error: $REAL has no endpoints or suites; nothing changed" >&2; exit 1; }
+echo 'storage: {type: sqlite, path: /svr/monitor/data/data.db}' > "$stortmp"
+# deterministic test config: three checks that only need this host, so they pass when the setup works
+cat > "$testtmp" <<'CFG'
+# MVP2 test config: deterministic checks of the setup itself (service, port, health, raw socket).
 endpoints:
-  - name: placeholder
-    group: monitor
-    url: tcp://127.0.0.1:8080
-    interval: 1m
-    conditions: ['[CONNECTED] == true']
+  - {name: test listener, group: setup-test, url: 'tcp://127.0.0.1:8080', interval: 5s, conditions: ['[CONNECTED] == true']}
+  - {name: test health, group: setup-test, url: 'http://127.0.0.1:8080/health', interval: 5s, conditions: ['[STATUS] == 200', '[BODY].status == UP']}
+  - {name: test raw socket, group: setup-test, url: 'icmp://127.0.0.1', interval: 5s, conditions: ['[CONNECTED] == true']}
 CFG
 cat > "$unittmp" <<'UNIT'
 [Unit]
@@ -81,7 +84,7 @@ Wants=network-online.target
 
 [Service]
 User=monitor
-Environment=GATUS_CONFIG_PATH=/svr/monitor/config/config.yaml
+Environment=GATUS_CONFIG_PATH=/svr/monitor/config
 ExecStart=/opt/monitor/current/gatus
 Restart=on-failure
 AmbientCapabilities=CAP_NET_RAW
@@ -91,32 +94,52 @@ NoNewPrivileges=yes
 [Install]
 WantedBy=multi-user.target
 UNIT
+put() { # put SRC DST: install root:monitor 0640 when different; returns 0 if written
+  sudo cmp -s "$1" "$2" 2>/dev/null && return 1
+  sudo install -m 0640 -o root -g monitor "$1" "$2"; return 0
+}
+wait_health() {
+  for _ in $(seq 1 30); do
+    curl -fsS http://127.0.0.1:8080/health 2>/dev/null | grep -q '"UP"' && return 0; sleep 1
+  done
+  sudo journalctl -u gatus.service -n 30 --no-pager >&2; echo "error: /health did not answer UP" >&2; return 1
+}
+restart_unit() {
+  if ! sudo systemctl restart gatus.service; then
+    sudo journalctl -u gatus.service -n 30 --no-pager >&2; echo "error: gatus.service failed to start" >&2; exit 1
+  fi
+}
 restart=0
-if ! sudo cmp -s "$cfgtmp" "$CFG/config.yaml" 2>/dev/null; then
-  sudo install -m 0640 -o root -g monitor "$cfgtmp" "$CFG/config.yaml"
-  note "done: write config.yaml"; restart=1
+if put "$stortmp" "$CFG/storage.yaml"; then note "done: write storage.yaml"; restart=1; fi
+# the old mvp1 placeholder is the only other file the folder may hold
+if sudo cmp -s "$REAL" "$CFG/config.yaml" 2>/dev/null; then real_in=1; else real_in=0; fi
+if [ "$real_in" = 0 ]; then
+  # prove the setup with the test config first, then install the real one
+  put "$testtmp" "$CFG/config.yaml" || true; note "done: write test config.yaml"
+  if sudo cmp -s "$unittmp" "$UNIT" 2>/dev/null; then :; else sudo install -m 0644 "$unittmp" "$UNIT"; sudo systemctl daemon-reload; note "done: write unit gatus.service"; fi
+  systemctl is-enabled --quiet gatus.service 2>/dev/null || { sudo systemctl enable gatus.service >/dev/null 2>&1; note "done: enable gatus.service"; }
+  systemctl is-failed --quiet gatus.service && sudo systemctl reset-failed gatus.service
+  restart_unit; note "done: restart gatus.service (test config)"
+  wait_health || exit 1
+  okc=0
+  for _ in $(seq 1 40); do
+    st="$(curl -fsS http://127.0.0.1:8080/api/v1/endpoints/statuses 2>/dev/null || true)"
+    n="$(echo "$st" | grep -o '"success":true' | wc -l)"; bad="$(echo "$st" | grep -c '"success":false' || true)"
+    if [ "$n" -ge 3 ] && [ "$bad" = 0 ]; then okc=1; break; fi; sleep 1
+  done
+  if [ "$okc" != 1 ]; then
+    echo "error: the test config checks did not all pass: $st" >&2; sudo journalctl -u gatus.service -n 30 --no-pager >&2; exit 1
+  fi
+  note "done: test config verified (3 checks pass)"
+  put "$REAL" "$CFG/config.yaml" || true; note "done: write config.yaml (real targets)"
+  restart=1
 fi
-if ! sudo cmp -s "$unittmp" "$UNIT" 2>/dev/null; then
-  sudo install -m 0644 "$unittmp" "$UNIT"; sudo systemctl daemon-reload
-  note "done: write unit gatus.service"; restart=1
-fi
+if sudo cmp -s "$unittmp" "$UNIT" 2>/dev/null; then :; else sudo install -m 0644 "$unittmp" "$UNIT"; sudo systemctl daemon-reload; note "done: write unit gatus.service"; restart=1; fi
 systemctl is-enabled --quiet gatus.service 2>/dev/null || { sudo systemctl enable gatus.service >/dev/null 2>&1; note "done: enable gatus.service"; }
 # a failed unit is reset so a rerun recovers
 systemctl is-failed --quiet gatus.service && sudo systemctl reset-failed gatus.service
 if [ "$restart" = 1 ] || ! systemctl is-active --quiet gatus.service; then
-  # the config is written first, then the unit restarts (Gatus crashed on a live reload once)
-  if ! sudo systemctl restart gatus.service; then
-    sudo journalctl -u gatus.service -n 30 --no-pager >&2; echo "error: gatus.service failed to start" >&2; exit 1
-  fi
-  note "done: restart gatus.service"
+  restart_unit; note "done: restart gatus.service"
 fi
-# wait for health
-ok=0
-for _ in $(seq 1 30); do
-  if curl -fsS http://127.0.0.1:8080/health 2>/dev/null | grep -q '"UP"'; then ok=1; break; fi
-  sleep 1
-done
-if [ "$ok" != 1 ]; then
-  sudo journalctl -u gatus.service -n 30 --no-pager >&2; echo "error: /health did not answer UP" >&2; exit 1
-fi
+wait_health || exit 1
 echo "changes: $changes"
