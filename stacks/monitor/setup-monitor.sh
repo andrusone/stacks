@@ -26,14 +26,12 @@ if ! id monitor >/dev/null 2>&1; then
 fi
 for d in /svr/monitor:root:0755 "$CFG:root:0750" "$DATA:monitor:0750"; do
   IFS=: read -r p o m <<<"$d"
-  want_o="$o"; [ "$o" = root ] && want_g=root || want_g=monitor
+  want_g=root; [ "$o" = monitor ] || [ "$p" = "$CFG" ] && want_g=monitor
   if [ ! -d "$p" ] || [ "$(stat -c '%U:%G:%a' "$p")" != "$o:$want_g:${m#0}" ]; then
     sudo install -d -o "$o" -g "$want_g" -m "$m" "$p"
     note "done: folder $p"
   fi
 done
-# the config folder is read by monitor through group access
-sudo chgrp monitor "$CFG"; sudo chmod 0750 "$CFG"
 
 # binary
 if [ ! -x "$ROOT/$VER/gatus" ]; then
