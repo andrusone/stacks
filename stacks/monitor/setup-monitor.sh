@@ -70,11 +70,11 @@ grep -q '^suites:\|^endpoints:' "$REAL" || { echo "error: $REAL has no endpoints
 echo 'storage: {type: sqlite, path: /svr/monitor/data/data.db}' > "$stortmp"
 # deterministic test config: three checks that only need this host, so they pass when the setup works
 cat > "$testtmp" <<'CFG'
-# MVP2 test config: deterministic checks of the setup itself (service, port, health, raw socket).
+# MVP2 test config: deterministic checks of the setup itself (port, health, status API).
 endpoints:
   - {name: test listener, group: setup-test, url: 'tcp://127.0.0.1:8080', interval: 5s, conditions: ['[CONNECTED] == true']}
   - {name: test health, group: setup-test, url: 'http://127.0.0.1:8080/health', interval: 5s, conditions: ['[STATUS] == 200', '[BODY].status == UP']}
-  - {name: test raw socket, group: setup-test, url: 'icmp://127.0.0.1', interval: 5s, conditions: ['[CONNECTED] == true']}
+  - {name: test status api, group: setup-test, url: 'http://127.0.0.1:8080/api/v1/endpoints/statuses', interval: 5s, conditions: ['[STATUS] == 200']}
 CFG
 cat > "$unittmp" <<'UNIT'
 [Unit]

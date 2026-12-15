@@ -24,20 +24,22 @@ else res monitor-mvp1-service fail "user=$user running=$runuser ambient=$amb bou
 
 # health
 want_n=1
-if [ "$MVP" = mvp2 ]; then want_n="$(grep -c 'url:' "$HERE/config.yaml")"; fi
+hl="Validated $want_n endpoints"
+if [ "$MVP" = mvp2 ]; then want_n="$(grep -c '^  - name:' "$HERE/config.yaml")"; hl="Validated $want_n suite(s)"; fi
 j="$(sudo journalctl -u gatus.service --no-pager -o cat 2>&1)"
 h="$(curl -sS -w ' %{http_code}' http://127.0.0.1:8080/health 2>&1)"
-if echo "$h" | grep -q '"UP"' && [ "${h##* }" = 200 ] && echo "$j" | grep -q "Validated $want_n endpoints" && ! echo "$j" | grep -v 'errors=0' | grep -qiE 'error|panic|invalid'; then
+if echo "$h" | grep -q '"UP"' && [ "${h##* }" = 200 ] && echo "$j" | grep -q "$hl" && ! echo "$j" | grep -v 'errors=0' | grep -qiE 'error|panic|invalid'; then
   res monitor-mvp1-health pass "health: $h"
 else res monitor-mvp1-health fail "health: $h; journal: $(echo "$j" | tail -n 5 | tr '\n' '|')"; fi
 
 # mvp2: the installed config is the repo's config.yaml and Gatus runs every endpoint of it
 if [ "$MVP" = mvp2 ]; then
   if sudo cmp -s "$HERE/config.yaml" /svr/monitor/config/config.yaml; then
-    st="$(curl -fsS 'http://127.0.0.1:8080/api/v1/endpoints/statuses?pageSize=100' 2>&1 || true)"
-    cnt="$(echo "$st" | grep -o '"key":"' | wc -l)"; fl="$(sudo journalctl -u gatus.service --no-pager -o cat | grep -ciE 'panic|invalid|fatal')"
-    if [ "$cnt" -gt 0 ] && [ "$fl" = 0 ]; then res monitor-mvp2-config pass "installed config.yaml equals the repo's; Gatus reports $cnt endpoints"
-    else res monitor-mvp2-config fail "endpoints reported=$cnt, error lines=$fl"; fi
+    st="$(curl -fsS http://127.0.0.1:8080/api/v1/suites/statuses 2>&1 || true)"
+    miss=""; while IFS= read -r nm; do echo "$st" | grep -q "\"name\":\"$nm\"" || miss="$miss [$nm]"; done < <(sed -n 's/^  - name: //p' "$HERE/config.yaml")
+    fl="$(sudo journalctl -u gatus.service --no-pager -o cat | grep -ciE 'panic|invalid|fatal')"
+    if [ -z "$miss" ] && [ "$fl" = 0 ]; then res monitor-mvp2-config pass "installed config.yaml equals the repo's; Gatus runs all $want_n suites (targets may be unreachable from here)"
+    else res monitor-mvp2-config fail "suites missing:$miss; error lines=$fl"; fi
   else res monitor-mvp2-config fail "/svr/monitor/config/config.yaml differs from the repo's config.yaml"; fi
 fi
 
