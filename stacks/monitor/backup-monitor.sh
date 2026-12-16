@@ -9,6 +9,10 @@ fail() { echo "backup-monitor: FAILED: $*" >&2; exit 1; }
 # root ignores mode bits, so check them: no write bit anywhere means the folder was made read-only on purpose
 [ $(( 0$(stat -c %a "$DEST") & 0222 )) -ne 0 ] || fail "backup folder $DEST is not writable (mode $(stat -c %a "$DEST"))"
 [ -w "$DEST" ] || fail "backup folder $DEST is not writable"
+# check the inputs first, so a missing file gets a clear message instead of a bare cp/sqlite3 error
+for f in "$SRC/config/config.yaml" "$SRC/config/storage.yaml" "$SRC/data/data.db"; do
+  [ -f "$f" ] || fail "missing $f (is monitor installed and set up?)"
+done
 name="monitor-$(date -u +%Y%m%dT%H%M%SZ)"
 [ ! -e "$DEST/$name.tar.gz" ] || fail "$name.tar.gz already exists; not overwriting"
 stage="$(mktemp -d /var/tmp/monitor-backup.XXXXXX)"
