@@ -5,7 +5,7 @@ set -euo pipefail
 DIR="${MONITOR_BACKUP_DIR:-/nas/cloud-backup/services/monitor}"
 CFG=/svr/monitor/config; DATA=/svr/monitor/data
 [ "$(id -u)" -ne 0 ] || { echo "error: run as your own user; this asks for sudo itself" >&2; exit 1; }
-if [ -n "${1:-}" ]; then A="$1"; else A="$(ls "$DIR"/monitor-*.tar.gz 2>/dev/null | sort | tail -n1)"; fi
+if [ -n "${1:-}" ]; then A="$1"; else A="$(ls "$DIR"/monitor-*.tar.gz 2>/dev/null | sort | tail -n1 || true)"; fi
 [ -n "$A" ] && [ -f "$A" ] || { echo "error: no archive found (${A:-$DIR})" >&2; exit 1; }
 [ -f "$A.sha256" ] || { echo "error: $A.sha256 is missing; nothing changed" >&2; exit 1; }
 sum="$(cut -d' ' -f1 "$A.sha256")"; got="$(sha256sum "$A" | cut -d' ' -f1)"
