@@ -23,7 +23,7 @@ fail_unit() { # show the service's own error
 
 # packages
 missing=()
-for p in bind9 bind9-utils unbound chrony ufw; do
+for p in bind9 bind9-utils bind9-dnsutils unbound chrony ufw; do
   [ "$(dpkg-query -W -f '${Status}' "$p" 2>/dev/null || true)" = "install ok installed" ] || missing+=("$p")
 done
 if [ ${#missing[@]} -gt 0 ]; then
