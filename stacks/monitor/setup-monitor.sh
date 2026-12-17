@@ -142,4 +142,35 @@ if [ "$restart" = 1 ] || ! systemctl is-active --quiet gatus.service; then
   restart_unit; note "done: restart gatus.service"
 fi
 wait_health || exit 1
+# backup: root job (reads the monitor files, writes the NAS); gatus itself never gets NAS access
+BK=/opt/monitor/backup-monitor.sh; BSVC=/etc/systemd/system/monitor-backup.service; BTMR=/etc/systemd/system/monitor-backup.timer
+if ! command -v sqlite3 >/dev/null 2>&1; then sudo apt-get install -y sqlite3 >/dev/null; note "done: package sqlite3"; fi
+if ! sudo cmp -s "$HERE/backup-monitor.sh" "$BK" 2>/dev/null; then sudo install -m 0755 -o root -g root "$HERE/backup-monitor.sh" "$BK"; note "done: install $BK"; fi
+if [ -d /nas/cloud-backup ] && [ ! -d /nas/cloud-backup/services/monitor ]; then sudo install -d -m 0775 /nas/cloud-backup/services/monitor; note "done: folder /nas/cloud-backup/services/monitor"; fi
+cat > "$unittmp" <<'UNIT'
+[Unit]
+Description=Back up the monitor stack to the NAS
+RequiresMountsFor=/nas/cloud-backup
+
+[Service]
+Type=oneshot
+ExecStart=/opt/monitor/backup-monitor.sh
+UNIT
+cat > "$stortmp" <<'UNIT'
+[Unit]
+Description=Daily backup of the monitor stack
+
+[Timer]
+OnCalendar=*-*-* 03:30:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+bchg=0
+sudo cmp -s "$unittmp" "$BSVC" 2>/dev/null || { sudo install -m 0644 "$unittmp" "$BSVC"; bchg=1; note "done: write monitor-backup.service"; }
+sudo cmp -s "$stortmp" "$BTMR" 2>/dev/null || { sudo install -m 0644 "$stortmp" "$BTMR"; bchg=1; note "done: write monitor-backup.timer"; }
+[ "$bchg" = 0 ] || sudo systemctl daemon-reload
+systemctl is-enabled --quiet monitor-backup.timer 2>/dev/null || { sudo systemctl enable --now monitor-backup.timer >/dev/null 2>&1; note "done: enable monitor-backup.timer"; }
+systemctl is-active --quiet monitor-backup.timer || sudo systemctl start monitor-backup.timer
 echo "changes: $changes"
