@@ -34,6 +34,7 @@ fi
 
 # BIND: authoritative only, 127.0.0.1:5353, no IPv6, no recursion
 if write_file /etc/bind/named.conf.options 0644 <<'CONF'
+controls { };
 options {
 	directory "/var/cache/bind";
 	listen-on port 5353 { 127.0.0.1; };
