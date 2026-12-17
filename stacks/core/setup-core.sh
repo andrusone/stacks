@@ -79,8 +79,11 @@ fi
 for u in named unbound chrony; do
   if ! sudo systemctl is-active --quiet "$u"; then sudo systemctl start "$u" || fail_unit "$u"; note "done: start $u"; fi
 done
-# chrony can sit unsynced after the first apply: restart once when no source is resolved
-if ! chronyc sources 2>/dev/null | grep -Eq '^\^[*+-]'; then
+# chrony can sit unsynced after the first apply: restart once when no source is resolved,
+# only in the run that installed chrony (a rerun never restarts it)
+chrony_installed=0
+case " ${missing[*]} " in *" chrony "*) chrony_installed=1 ;; esac
+if [ "$chrony_installed" = 1 ] && ! chronyc sources 2>/dev/null | grep -Eq '^\^[*+-]'; then
   sleep 5
   if ! chronyc sources 2>/dev/null | grep -Eq '^\^[*+-]'; then
     sudo systemctl restart chrony || fail_unit chrony
