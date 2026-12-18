@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 say() { echo "--- $*"; }
 # the container cannot set the clock: run chronyd -x
 sudo mkdir -p /etc/systemd/system/chrony.service.d
-printf '[Unit]\nConditionVirtualization=\n[Service]\nExecStart=\nExecStart=/usr/sbin/chronyd -n -x -F 1\n' | sudo tee /etc/systemd/system/chrony.service.d/box.conf >/dev/null
+printf '[Unit]\nConditionVirtualization=\n[Service]\nExecStart=\nExecStart=/usr/sbin/chronyd -n -U -x\n' | sudo tee /etc/systemd/system/chrony.service.d/box.conf >/dev/null
 say first run; ./setup-core.sh; echo "rc=$?"
 say fake repo
 sudo apt-get install -y -qq netcat-openbsd >/dev/null
