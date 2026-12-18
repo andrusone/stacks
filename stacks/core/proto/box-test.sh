@@ -35,7 +35,7 @@ c dig @$n home.example AXFR | tail -3
 c chronyd -Q -t 5 "server $n iburst" 2>&1
 say capture
 sudo apt-get install -y -qq tcpdump </dev/null >/dev/null 2>&1; command -v tcpdump
-sudo timeout 8 tcpdump -ni any 'dst port 53 or dst port 853' > /tmp/cap 2>/dev/null & sleep 2; c dig @$n +short wwtest1.cloudflare.com; wait; grep -v 'vh\|192.168.77' /tmp/cap | head; grep -c . /tmp/cap
+sudo timeout -s KILL 8 tcpdump -l -ni any 'dst port 53 or dst port 853' > /tmp/cap 2>/dev/null & sleep 2; c dig @$n +short wwtest1.cloudflare.com; wait; grep -v 'vh\|192.168.77' /tmp/cap | head; grep -c . /tmp/cap
 say block 853
 sudo ufw deny out 853/tcp; sudo systemctl restart unbound
 c dig @$n +time=10 example.org | grep status; c dig @$n +short printer.home.example
