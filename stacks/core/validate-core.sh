@@ -49,7 +49,7 @@ up="$(sudo unbound-control list_forwards 2>&1)"
 check forward-tls "forwards to 1.1.1.1 and 1.0.0.1 over TLS" sh -c 'grep -q "forward-tls-upstream: yes" /etc/unbound/unbound.conf.d/core.conf && echo "$0" | grep -q 1.1.1.1 && echo "$0" | grep -q 1.0.0.1' "$up"
 check time-leap "Leap status Normal" grep -Eq 'Leap status +: Normal' <<<"$(chronyc tracking 2>&1)"
 check time-nts "NTS for time.cloudflare.com" grep -Eq '^time\.cloudflare\.com +NTS +[1-9]' <<<"$(sudo chronyc -N authdata 2>&1)"
-check time-only "one time source" test "$(chronyc -N sources 2>/dev/null | grep -c '^[\^=#]')" = 1
+check time-only "one time source" test "$(chronyc -N sources 2>/dev/null | grep -c '^[\^=#][-*+?x~]')" = 1
 s="$(sudo /usr/local/lib/core/zone-sync 2>&1)"; src=$?
 if [ "$src" = 0 ] && ! grep -q 'cannot pull' <<<"$s"; then res core-mvp2-zone pass "pulled and every zone file is good"
 else res core-mvp2-zone fail "$(tr '\n' ' ' <<<"$s")"; fi
